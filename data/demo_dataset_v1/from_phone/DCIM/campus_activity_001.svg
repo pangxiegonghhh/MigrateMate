@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420" viewBox="0 0 640 420">
+  <rect width="640" height="420" fill="#e7f0ea"/>
+  <circle cx="150" cy="150" r="42" fill="#126b5c"/>
+  <circle cx="260" cy="150" r="42" fill="#e08d3c"/>
+  <circle cx="370" cy="150" r="42" fill="#3c6fb6"/>
+  <rect x="96" y="220" width="448" height="86" rx="8" fill="#ffffff" stroke="#b8c5c0"/>
+  <text x="122" y="272" font-family="Arial" font-size="24" fill="#2d3640">校园项目展示活动照片 001</text>
+</svg>

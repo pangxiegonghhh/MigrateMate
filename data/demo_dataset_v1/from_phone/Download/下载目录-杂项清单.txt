@@ -1,0 +1,8 @@
+下载目录杂项清单
+
+- old_install_package.dmg
+- image-copy-final-final.png
+- 临时压缩包.zip
+- 未命名文档.txt
+
+用途：展示下载目录混乱，需要迁移前判断哪些应清理。

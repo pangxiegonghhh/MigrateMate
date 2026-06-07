@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+  <rect width="640" height="360" fill="#f7f8fa"/>
+  <rect x="50" y="44" width="540" height="272" rx="8" fill="#ffffff" stroke="#cfd8df"/>
+  <text x="72" y="92" font-family="Arial" font-size="28" fill="#126b5c">京东 SanDisk AI+移动存储比赛报名页</text>
+  <text x="72" y="142" font-family="Arial" font-size="18" fill="#2d3640">项目名称：迁移智囊盘</text>
+  <text x="72" y="182" font-family="Arial" font-size="18" fill="#2d3640">提交材料：PPT / 技术方案 / 原型演示</text>
+  <text x="72" y="222" font-family="Arial" font-size="18" fill="#2d3640">状态：待上传最终版简历与报名表</text>
+</svg>

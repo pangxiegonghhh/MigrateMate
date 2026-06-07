@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>迁移智囊盘 Day 15</title>
+    <link rel="stylesheet" href="./styles.css?v=day15-performance" />
+  </head>
+  <body>
+    <main class="shell">
+      <section class="hero">
+        <div>
+          <p class="eyebrow">SanDisk AI+移动存储</p>
+          <h1>迁移智囊盘</h1>
+          <p class="lead">插盘后先判断文件该带走、该清理、该隔离，还是该重组目录。</p>
+        </div>
+        <button id="startScan">开始真实扫描</button>
+      </section>
+
+      <section class="stats" id="stats"></section>
+
+      <section class="workflow-panel">
+        <div class="panel-head">
+          <h2>迁移流程</h2>
+          <button id="runAnalysis">一键分析</button>
+        </div>
+        <div id="workflow" class="workflow"></div>
+      </section>
+
+      <nav class="view-tabs" aria-label="主要视图">
+        <button class="tab active" data-view-target="results" type="button">结果</button>
+        <button class="tab" data-view-target="search" type="button">搜索</button>
+        <button class="tab" data-view-target="export" type="button">导出</button>
+        <button class="tab" data-view-target="diagnostics" type="button">诊断</button>
+      </nav>
+
+      <section class="view-panel active" data-view="results">
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Day 5 SQLite 持久化</h2>
+            <button id="refreshStorage">刷新存储状态</button>
+          </div>
+          <div id="storageSummary" class="storage-grid"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Day 6 文本抽取</h2>
+            <button id="extractText">抽取/命中缓存</button>
+          </div>
+          <div id="textSummary" class="text-grid"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Day 8 重复/近重检测</h2>
+            <button id="analyzeDuplicates">分析重复项</button>
+          </div>
+          <div id="duplicateSummary" class="duplicate-grid"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Day 9 版本冲突识别</h2>
+            <button id="analyzeVersions">分析版本冲突</button>
+          </div>
+          <div id="versionSummary" class="version-grid"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Day 11 风险检测</h2>
+            <button id="analyzeRisks">分析风险文件</button>
+          </div>
+          <div id="riskSummary" class="risk-grid"></div>
+        </section>
+      </section>
+
+      <section class="view-panel" data-view="search" hidden>
+        <div class="panel-head">
+          <h2>Day 10 向量检索索引</h2>
+          <div class="search">
+            <input id="query" value="找最新版简历" />
+            <button id="search">搜索</button>
+            <button id="buildSearchIndex">构建检索索引</button>
+          </div>
+        </div>
+        <div id="searchIndexSummary" class="search-index-grid"></div>
+        <div id="searchStatus" class="status-strip" hidden></div>
+        <div id="searchResults" class="list"></div>
+      </section>
+
+      <section class="view-panel" data-view="export" hidden>
+        <div class="panel-head">
+          <h2>Day 12 迁移建议卡</h2>
+          <div class="button-group">
+            <button id="acceptAllRecommendations" type="button">全部采纳</button>
+            <button id="export">执行真实导出</button>
+          </div>
+        </div>
+        <div id="recommendations" class="cards"></div>
+
+        <section class="panel export-panel">
+          <h2>Day 13 导出结果</h2>
+          <div id="exportPlan" class="list"></div>
+        </section>
+      </section>
+
+      <section class="view-panel" data-view="diagnostics" hidden>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Day 15 性能与异常</h2>
+            <div class="button-group">
+              <button id="prewarmCache" type="button">缓存预热</button>
+              <button id="refreshPerformance" type="button">刷新性能</button>
+            </div>
+          </div>
+          <div id="performanceSummary" class="performance-grid"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Day 4 真实扫描结果</h2>
+            <button id="refreshScan">刷新扫描</button>
+          </div>
+          <div id="scanSummary" class="scan-summary"></div>
+          <div id="scanFiles" class="file-table"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Day 3 数据集预览</h2>
+            <button id="refreshDataset">刷新数据集</button>
+          </div>
+          <div id="datasetSummary" class="dataset-grid"></div>
+        </section>
+      </section>
+    </main>
+    <script src="./app.js?v=day15-performance"></script>
+  </body>
+</html>

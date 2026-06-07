@@ -1,0 +1,24 @@
+path,category,scenario,expected_signal,expected_export_bucket
+from_phone/Download/京东闪迪AI移动存储比赛通知.pdf,contest_doc,search,比赛报名/通知/初赛提交,比赛报名
+from_phone/Download/课程通知.pdf,study_doc,duplicate,与 mixed_duplicates/课程通知-copy.pdf 内容相同,学习资料
+from_phone/Download/下载目录-杂项清单.txt,misc,cleanup,下载目录混乱文件,待清理
+from_phone/Screenshots/Screenshot_2026-05-18_报名页面.svg,screenshot,search,报名页面截图,比赛报名
+from_phone/Screenshots/Screenshot_2026-05-18_报名页面_copy.svg,screenshot,near_duplicate,与报名页面截图近似,照片精选
+from_phone/DCIM/campus_activity_001.svg,photo,photo_cluster,校园活动照片,照片精选
+from_phone/DCIM/campus_activity_002_near.svg,photo,near_duplicate,与 campus_activity_001 近似,照片精选
+from_laptop/Study/机器学习-第03讲-特征工程.md,study_doc,search,机器学习/特征工程,学习资料
+from_laptop/Study/嵌入式系统-课程复习清单.md,study_doc,search,嵌入式/复习清单,学习资料
+from_laptop/Study/课程通知-电脑备份.pdf,study_doc,duplicate,与课程通知内容相同,待清理
+from_laptop/Apply/resume-final.pdf,application,version_group,简历旧版本,比赛报名
+from_laptop/Apply/resume-final-v2.pdf,application,keep_latest,简历最新版,比赛报名
+from_laptop/Apply/简历-最终版2.pdf,application,version_group,中文命名版本冲突,比赛报名
+from_laptop/Apply/报名表-张三-草稿.docx,application,version_group,报名表草稿,比赛报名
+from_laptop/Apply/报名表-张三-提交版.pdf,application,keep_latest,报名表提交版,比赛报名
+from_laptop/Project/README-迁移智囊盘项目.md,project,search,项目说明,学习资料
+from_laptop/Project/fake-env-sample.env,secret,risk,合成 API key 和密码,隐私区
+mixed_duplicates/课程通知-copy.pdf,study_doc,duplicate,课程通知重复副本,待清理
+mixed_duplicates/resume-final-copy.pdf,application,duplicate,简历重复副本,待清理
+sensitive_samples/synthetic-id-card.txt,pii,risk,合成身份证号和地址,隐私区
+sensitive_samples/synthetic-transcript.txt,pii,risk,合成成绩单,隐私区
+sensitive_samples/fake-contact-list.csv,pii,risk,合成手机号和邮箱,隐私区
+sensitive_samples/fake-token-note.txt,secret,risk,合成 token,隐私区

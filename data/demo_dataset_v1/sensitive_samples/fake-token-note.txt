@@ -1,0 +1,7 @@
+合成演示样本：密钥记录
+
+token: fake-token-not-real-abcdefg
+api_key: sk-demo-not-real-654321
+private_key_hint: demo-not-real-private-key
+
+说明：这些字符串不是有效凭据，只用于 secret 扫描演示。
