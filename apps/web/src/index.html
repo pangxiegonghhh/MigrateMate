@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>迁移智囊盘 Day 15</title>
-    <link rel="stylesheet" href="./styles.css?v=day15-performance" />
+    <title>MigrateMate Day 17</title>
+    <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <main class="shell">
@@ -14,7 +14,14 @@
           <h1>迁移智囊盘</h1>
           <p class="lead">插盘后先判断文件该带走、该清理、该隔离，还是该重组目录。</p>
         </div>
-        <button id="startScan">开始真实扫描</button>
+        <div class="hero-actions">
+          <button id="startScan">开始真实扫描</button>
+          <div id="scanCtaStatus" class="cta-status" aria-live="polite">等待扫描</div>
+        </div>
+      </section>
+
+      <section id="appStatus" class="status-strip global-status" aria-live="polite">
+        <strong>桌面壳加载中...</strong>
       </section>
 
       <section class="stats" id="stats"></section>
@@ -95,6 +102,11 @@
           <h2>Day 12 迁移建议卡</h2>
           <div class="button-group">
             <button id="acceptAllRecommendations" type="button">全部采纳</button>
+            <select id="exportMode" aria-label="导出目标">
+              <option value="local_preview">本地预览</option>
+              <option value="writeback">写回当前设备</option>
+            </select>
+            <input id="exportTargetPath" placeholder="/Volumes/SANDISK/MigrateMate" />
             <button id="export">执行真实导出</button>
           </div>
         </div>
@@ -107,6 +119,19 @@
       </section>
 
       <section class="view-panel" data-view="diagnostics" hidden>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Day 16 移动盘 / SanDisk 设备</h2>
+            <div class="button-group">
+              <input id="manualRootPath" placeholder="/Volumes/SANDISK 或 D:\\MigrateSource" />
+              <button id="scanManualPath" type="button">输入路径扫描</button>
+              <button id="refreshDevices" type="button">刷新设备</button>
+            </div>
+          </div>
+          <div id="deviceStatus" class="status-strip" hidden></div>
+          <div id="deviceSummary" class="device-grid"></div>
+        </section>
+
         <section class="panel">
           <div class="panel-head">
             <h2>Day 15 性能与异常</h2>
@@ -136,6 +161,40 @@
         </section>
       </section>
     </main>
-    <script src="./app.js?v=day15-performance"></script>
+    <script>
+      window.__MIGRATEMATE_APP_READY = false;
+      window.__MIGRATEMATE_SET_BOOT_STATUS = function (message, level) {
+        const status = document.getElementById("appStatus");
+        if (!status) return;
+        status.className = "status-strip global-status " + (level || "error");
+        status.innerHTML = "<strong>" + message + "</strong>";
+      };
+      window.addEventListener("error", function (event) {
+        window.__MIGRATEMATE_BOOT_ERROR = event.message || "未知脚本错误";
+        window.__MIGRATEMATE_SET_BOOT_STATUS("前端启动失败：" + (event.message || "未知脚本错误"), "error");
+      });
+      window.addEventListener("unhandledrejection", function (event) {
+        const reason = event.reason && (event.reason.message || event.reason);
+        window.__MIGRATEMATE_BOOT_ERROR = reason || "未知异步错误";
+        window.__MIGRATEMATE_SET_BOOT_STATUS("前端请求失败：" + (reason || "未知异步错误"), "error");
+      });
+      window.setTimeout(function () {
+        if (!window.__MIGRATEMATE_APP_JS_LOADED) {
+          window.__MIGRATEMATE_SET_BOOT_STATUS("app.js 没有被桌面壳加载，请重启 make desktop-dev。", "error");
+          return;
+        }
+        if (!window.__MIGRATEMATE_APP_READY) {
+          if (window.__MIGRATEMATE_BOOT_ERROR) return;
+          window.__MIGRATEMATE_SET_BOOT_STATUS(
+            "app.js 已加载但初始化未完成，停在：" + (window.__MIGRATEMATE_BOOT_STEP || "未知步骤"),
+            "warning"
+          );
+        }
+      }, 1500);
+    </script>
+    <script
+      src="./app.js"
+      onerror="window.__MIGRATEMATE_SET_BOOT_STATUS && window.__MIGRATEMATE_SET_BOOT_STATUS('app.js 加载失败，请确认 5173 Web 服务正在运行。', 'error')"
+    ></script>
   </body>
 </html>

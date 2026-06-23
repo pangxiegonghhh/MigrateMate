@@ -12,6 +12,7 @@ from mock_data import (
     analyze_duplicates,
     analyze_versions,
     dataset_summary,
+    devices,
     duplicates_summary,
     extract_document_texts,
     export_plan,
@@ -81,6 +82,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(health())
         elif parsed.path == "/dataset/summary":
             self._send_json(dataset_summary())
+        elif parsed.path == "/devices":
+            extra_roots = query.get("root")
+            self._send_json(devices(extra_roots))
         elif parsed.path == "/storage/summary":
             self._send_json(persistence_summary())
         elif parsed.path == "/performance/summary":
@@ -138,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
         if parsed.path == "/scan/start":
-            self._send_json(create_scan_session(), status=201)
+            self._send_json(create_scan_session(self._read_json_body()), status=201)
         elif parsed.path == "/cache/prewarm":
             session_id = query.get("session_id", [None])[0]
             self._send_json(prewarm_caches(session_id), status=201)
@@ -162,7 +166,15 @@ class Handler(BaseHTTPRequestHandler):
             accepted_ids = body.get("accepted_recommendation_ids")
             if accepted_ids is not None and not isinstance(accepted_ids, list):
                 accepted_ids = []
-            self._send_json(export_plan(session_id, accepted_ids), status=201)
+            self._send_json(
+                export_plan(
+                    session_id,
+                    accepted_ids,
+                    body.get("export_mode") or "local_preview",
+                    body.get("export_target_path"),
+                ),
+                status=201,
+            )
         else:
             self._send_json({"error": "not_found", "path": parsed.path}, status=404)
 

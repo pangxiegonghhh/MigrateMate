@@ -12,6 +12,8 @@ Day 2 mock API runs at `http://127.0.0.1:8710`.
 | GET | `/versions/summary` | Read Day 9 version conflict summary |
 | GET | `/search/summary` | Read Day 10 BGE + FAISS search index summary |
 | GET | `/risks/summary` | Read Day 11 risk detection summary |
+| GET | `/performance/summary` | Read Day 15 performance and exception summary |
+| GET | `/devices` | Read Day 16 mounted-device candidates |
 | GET | `/recommendations?session_id=` | Read Day 12 decision engine recommendation cards |
 | POST | `/scan/start` | Run dataset scan and persist session/files |
 | POST | `/text/extract` | Extract text snippets into SQLite, reusing sha256 cache |
@@ -23,6 +25,47 @@ Day 2 mock API runs at `http://127.0.0.1:8710`.
 | GET | `/files?session_id=` | Read persisted scanned files |
 | GET | `/search?q=&session_id=` | Search real BGE + FAISS results |
 | POST | `/export` | Execute Day 13 export into `data/exports/<session_id>/` |
+
+## Day 16 Devices and Source-Aware Scan
+
+`GET /devices` returns mounted-device candidates. macOS checks `/Volumes/*`; Windows checks available drive letters and marks removable drives. Devices with a SanDisk-like name, `.sandisk_ai/manifest.json`, or removable-drive signal are marked as candidates.
+
+```json
+{
+  "status": "completed",
+  "devices": [
+    {
+      "id": "darwin-sandisk",
+      "name": "SANDISK",
+      "root_path": "/Volumes/SANDISK",
+      "platform": "darwin",
+      "is_sandisk_candidate": true,
+      "has_manifest": true,
+      "writable": true,
+      "total_bytes": 128000000000,
+      "free_bytes": 64000000000,
+      "signals": {
+        "name_contains_sandisk": true,
+        "has_manifest": true,
+        "writable": true,
+        "removable_hint": true
+      }
+    }
+  ]
+}
+```
+
+`POST /scan/start` remains backward compatible. Empty body scans the demo dataset. A real path scan uses:
+
+```json
+{
+  "source_mode": "path",
+  "root_path": "/Volumes/SANDISK",
+  "device_id": "darwin-sandisk"
+}
+```
+
+`source_mode` can be `demo`, `path`, or `device`. Real path/device scans skip `.sandisk_ai/`, `.Spotlight-V100/`, `.Trashes/`, `System Volume Information/`, and `$RECYCLE.BIN/`. The session stores `dataset_root`, `source_mode`, and `device_id`; text extraction, risk detection, duplicate image analysis, and export read from that session root.
 
 ## Day 8 Duplicate Summary
 
@@ -124,7 +167,7 @@ The frontend confirmation state is client-side for Day 12: each card can be mark
 
 ## Day 13 Export Execution
 
-`POST /export?session_id=` executes a real copy-based export. It never deletes or mutates the source demo dataset. If no JSON body is supplied, the API treats all current recommendation cards as accepted for CLI/demo convenience. If the frontend supplies an empty `accepted_recommendation_ids` array, the API returns `waiting_for_confirmation` and does not copy files.
+`POST /export?session_id=` executes a real copy-based export. It never deletes or mutates source files. If no JSON body is supplied, the API treats all current recommendation cards as accepted for CLI/demo convenience. If the frontend supplies an empty `accepted_recommendation_ids` array, the API returns `waiting_for_confirmation` and does not copy files.
 
 Request body:
 
@@ -139,7 +182,9 @@ Request body:
     "rec-version-001",
     "rec-version-002",
     "rec-rebuild-tree"
-  ]
+  ],
+  "export_mode": "local_preview",
+  "export_target_path": "/Volumes/SANDISK/MigrateMate"
 }
 ```
 
@@ -150,6 +195,7 @@ Response:
   "status": "completed",
   "session_id": "scan-2026-05-25-day5-001",
   "export_root": "data/exports/scan-2026-05-25-day5-001",
+  "export_mode": "local_preview",
   "manifest_path": ".sandisk_ai/manifest.json",
   "migration_list_path": "迁移清单.md",
   "copied_file_count": 21,
@@ -160,6 +206,8 @@ Response:
   "skipped_items": []
 }
 ```
+
+`export_mode` defaults to `local_preview`. `writeback` writes into `export_target_path`, which must be a subdirectory of the selected session root; if omitted it defaults to `<device_root>/MigrateMate`. The manifest includes `app_name: "MigrateMate"`, `created_by: "local-ai"`, `source_mode`, `device_root`, and `export_mode`.
 
 Generated artifacts:
 

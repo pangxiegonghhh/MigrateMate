@@ -1,6 +1,6 @@
-# 迁移智囊盘 Day 15 工程壳
+# MigrateMate Day 17 工程壳
 
-这是迁移智囊盘的可启动工程壳。当前版本仍使用标准库 HTTP API 和静态前端，Day 15 在 Day 14 主流程 UI 联调基础上补齐性能修正：增量扫描会复用未变化文件指纹，缓存预热会提前填充文本缓存，诊断页会展示扫描耗时、复用率、缓存命中率和异常明细。
+这是 MigrateMate（迁移智囊盘）的可启动工程壳。当前版本仍保留标准库 HTTP API 和静态前端，同时完成 Day 16/17 的 U 盘联动：Web 模式可自动发现移动盘、扫描真实 U 盘目录并写回 `MigrateMate/`，Tauri 开发态桌面壳可轮询设备变化，形成“插盘后提示分析”的演示体验。
 
 ## Python 依赖
 
@@ -14,6 +14,8 @@ python3 -m pip install -r requirements.txt
 
 ## 一键启动
 
+Web 模式：
+
 ```bash
 make dev
 ```
@@ -23,12 +25,66 @@ make dev
 - 前端：http://127.0.0.1:5173
 - API：http://127.0.0.1:8710/health
 
+Tauri 桌面开发模式需要先安装 Node.js、Rust 和 Tauri 前置依赖。macOS 上如果还没有 `cargo`，先执行：
+
+```bash
+xcode-select --install
+curl --proto '=https' --tlsv1.2 https://sh.rustup.rs -sSf | sh
+```
+
+安装完成后重启终端，确认：
+
+```bash
+cargo --version
+npm --version
+```
+
+然后执行：
+
+```bash
+cd apps/desktop
+npm install
+cd ../..
+make desktop-dev
+```
+
+Day17 只承诺开发态可演示，不包含跨平台安装包和 Python sidecar 打包。
+
+## 当前暂停状态
+
+真实 SanDisk U 盘尚未到货，当前先暂停在 Day17 开发态完成状态：
+
+- Web/API/Tauri 代码已实现，普通回归 `make test` 已通过。
+- Rust/Cargo、Tauri 编译链已跑通；`cargo check --no-default-features` 已通过。
+- Tauri 默认图标缺失问题已修复，新增 `apps/desktop/src-tauri/icons/icon.png`。
+- `/devices` 当前已能读取本机挂载目录；真实 SanDisk 盘插入后的卷名、可写状态、写回路径还待实物验证。
+
+下次拿到 U 盘后，从这里继续：
+
+```bash
+cd /Users/Zhuanz/Desktop/京东sandisk/migration-smart-drive
+make desktop-dev
+```
+
+插入 U 盘后在桌面壳的“诊断”页查看设备提示；若未自动出现，点击“刷新设备”，或直接输入：
+
+```text
+/Volumes/你的U盘卷名
+```
+
+然后按：
+
+```text
+扫描此设备/输入路径扫描 -> 一键分析 -> 导出页 -> 写回当前设备
+```
+
 ## 其他命令
 
 ```bash
 make api      # 只启动 mock API
 make web      # 只启动静态前端
-make test     # 跑 mock 数据冒烟测试
+make desktop-dev  # 启动 API、Web 和 Tauri dev shell
+make test         # 跑 Web/API/Tauri 静态冒烟测试
 ```
 
 ## 当前能力
@@ -42,6 +98,7 @@ make test     # 跑 mock 数据冒烟测试
 - `GET /search/summary`
 - `GET /risks/summary`
 - `GET /performance/summary`
+- `GET /devices`
 - `POST /scan/start`
 - `POST /cache/prewarm`
 - `POST /text/extract`
@@ -70,6 +127,8 @@ make test     # 跑 mock 数据冒烟测试
 | Day 13 导出执行 | `data/exports/<session_id>/` | 按已采纳建议生成真实重构目录、迁移清单和 manifest |
 | Day 14 UI 联调 | 静态前端 + 真实 API | 分为结果、搜索、导出、诊断四个视图，并提供一键分析入口 |
 | Day 15 性能修正 | 增量扫描 + 文本缓存 + 结构化异常 | 诊断页展示扫描耗时、复用指纹、缓存命中和扫描异常；二次扫描不再重复计算未变化文件 sha256 |
+| Day 16 自动发现 U 盘 | `/devices` + source-aware scan + writeback export | 可发现 `/Volumes` 或 Windows 盘符候选，扫描真实路径，并写回 U 盘 `MigrateMate/` 子目录 |
+| Day 17 Tauri 桌面壳 | `apps/desktop/` + 设备轮询 | 桌面开发态每 2 秒刷新设备列表，新增/拔出设备时在诊断页提示 |
 | Day 4 真实扫描结果 | SQLite 中的真实扫描文件 | 展示文件路径、大小和 sha256 指纹 |
 | Day 3 数据集预览 | `data/demo_dataset_v1/` 真实文件 | 用来确认数据集已经落地，包括文件数、manifest 数、类别和场景分布 |
 | 搜索 | BGE + FAISS | 真实读取 `document_texts`，搜索“找最新版简历”等问句 |
@@ -85,6 +144,20 @@ curl http://127.0.0.1:8710/dataset/summary
 
 ```bash
 curl http://127.0.0.1:8710/files
+```
+
+查看移动盘/设备候选：
+
+```bash
+curl http://127.0.0.1:8710/devices
+```
+
+扫描真实 U 盘或文件夹路径：
+
+```bash
+curl -X POST http://127.0.0.1:8710/scan/start \
+  -H "Content-Type: application/json" \
+  -d '{"source_mode":"path","root_path":"/Volumes/SANDISK"}'
 ```
 
 直接查看 SQLite 持久化状态：
@@ -148,16 +221,25 @@ curl -X POST http://127.0.0.1:8710/cache/prewarm
 curl -X POST http://127.0.0.1:8710/export
 ```
 
+写回当前 U 盘的 `MigrateMate/` 目录：
+
+```bash
+curl -X POST http://127.0.0.1:8710/export \
+  -H "Content-Type: application/json" \
+  -d '{"export_mode":"writeback","export_target_path":"/Volumes/SANDISK/MigrateMate"}'
+```
+
 导出产物会写入：
 
 ```text
 data/exports/scan-2026-05-25-day5-001/
 ```
 
-Day 15 推荐演示路径：
+Day 17 推荐演示路径：
 
 ```text
-打开前端 -> 点击“一键分析” -> 进入“诊断”页 -> 点击“缓存预热”或“刷新扫描”查看复用率 -> 进入“导出”页 -> 全部采纳 -> 执行真实导出
+Web: 打开前端 -> 诊断页 -> 刷新设备 -> 扫描此设备或输入路径扫描 -> 一键分析 -> 导出页 -> 写回当前设备
+Desktop: make desktop-dev -> 插入/拔出 U 盘 -> 诊断页看到设备变化提示 -> 扫描设备 -> 写回 MigrateMate/
 ```
 
 更完整的每日效果说明见：

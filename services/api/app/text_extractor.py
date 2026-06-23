@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
-from scanner import DATASET_ROOT
 from storage import (
     get_scan_session,
     get_text_cache,
@@ -23,13 +23,13 @@ def _normalize_text(text: str) -> str:
     return text.strip()
 
 
-def _read_text(path: str) -> str:
-    absolute = DATASET_ROOT / path
+def _read_text(root: str, path: str) -> str:
+    absolute = Path(root) / path
     raw = absolute.read_bytes()
     return raw.decode("utf-8", errors="ignore")
 
 
-def _result_for_file(item: dict) -> dict:
+def _result_for_file(item: dict, dataset_root: str) -> dict:
     extension = item["extension"]
     base = {
         "file_id": item["file_id"],
@@ -75,7 +75,7 @@ def _result_for_file(item: dict) -> dict:
         }
 
     try:
-        text = _normalize_text(_read_text(item["path"]))
+        text = _normalize_text(_read_text(dataset_root, item["path"]))
     except OSError as exc:
         return {
             **base,
@@ -108,7 +108,7 @@ def extract_texts(session_id: str | None = None) -> dict:
     items = list_files(session["session_id"])
     results = []
     for item in items:
-        result = _result_for_file(item)
+        result = _result_for_file(item, session["dataset_root"])
         if result["text_status"] in {"extracted", "empty"}:
             save_text_cache(item["sha256"], result)
         results.append(result)

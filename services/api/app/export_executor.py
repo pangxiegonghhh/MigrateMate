@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from decision_engine import build_recommendations
-from scanner import DATASET_ROOT
 from storage import duplicate_summary, get_scan_session, list_files, version_summary
 
 
@@ -28,6 +27,17 @@ def _safe_export_root(session_id: str) -> Path:
     return export_root
 
 
+def _safe_writeback_root(session: dict, export_target_path: str | None = None) -> Path:
+    source_root = Path(session["dataset_root"]).resolve()
+    target = Path(export_target_path).expanduser() if export_target_path else source_root / "MigrateMate"
+    target = target.resolve()
+    if target == source_root:
+        raise ValueError("writeback target must be a subdirectory of the device root")
+    if source_root not in target.parents:
+        raise ValueError("writeback target must stay inside the selected device root")
+    return target
+
+
 def _target_category(item: dict) -> str:
     path = item["path"]
     extension = item["extension"]
@@ -46,8 +56,8 @@ def _target_category(item: dict) -> str:
     return "其他资料"
 
 
-def _copy_file(export_root: Path, item: dict, relative_target: str) -> dict:
-    source = DATASET_ROOT / item["path"]
+def _copy_file(source_root: Path, export_root: Path, item: dict, relative_target: str) -> dict:
+    source = source_root / item["path"]
     target = export_root / relative_target
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, target)
@@ -153,6 +163,8 @@ def _write_manifest(export_root: Path, manifest: dict) -> str:
 def execute_export(
     session_id: str | None = None,
     accepted_recommendation_ids: list[str] | None = None,
+    export_mode: str = "local_preview",
+    export_target_path: str | None = None,
 ) -> dict:
     session = get_scan_session(session_id)
     if not session:
@@ -175,7 +187,14 @@ def execute_export(
             "tree": [],
         }
 
-    export_root = _safe_export_root(session["session_id"])
+    source_root = Path(session["dataset_root"]).resolve()
+    if export_mode not in {"local_preview", "writeback"}:
+        export_mode = "local_preview"
+    export_root = (
+        _safe_writeback_root(session, export_target_path)
+        if export_mode == "writeback"
+        else _safe_export_root(session["session_id"])
+    )
     if export_root.exists():
         shutil.rmtree(export_root)
     for folder in [
@@ -202,28 +221,33 @@ def execute_export(
             continue
         if source_path in old_version_paths:
             target = PurePosixPath("待清理/旧版备份") / source_path
-            copied = _copy_file(export_root, item, target.as_posix())
+            copied = _copy_file(source_root, export_root, item, target.as_posix())
             copied["action"] = "copy_old_version_to_backup"
             items.append(copied)
             continue
         if source_path in near_review_paths:
             target = PurePosixPath("照片精选/待复核近重") / source_path
-            copied = _copy_file(export_root, item, target.as_posix())
+            copied = _copy_file(source_root, export_root, item, target.as_posix())
             copied["action"] = "copy_near_duplicate_for_review"
             items.append(copied)
             continue
 
         category = _target_category(item)
         target = PurePosixPath(category) / source_path
-        copied = _copy_file(export_root, item, target.as_posix())
+        copied = _copy_file(source_root, export_root, item, target.as_posix())
         copied["action"] = "copy_to_rebuilt_tree"
         items.append(copied)
 
     manifest = {
         "schema_version": EXPORT_SCHEMA_VERSION,
+        "app_name": "MigrateMate",
+        "created_by": "local-ai",
         "session_id": session["session_id"],
         "created_at": _now_iso(),
-        "dataset_root": str(DATASET_ROOT),
+        "dataset_root": session["dataset_root"],
+        "device_root": session["dataset_root"] if session.get("source_mode") in {"device", "path"} else None,
+        "source_mode": session.get("source_mode", "demo"),
+        "export_mode": export_mode,
         "accepted_recommendation_ids": sorted(accepted),
         "copied_file_count": len(items),
         "skipped_file_count": len(skipped_items),
@@ -240,6 +264,7 @@ def execute_export(
         "status": "completed",
         "session_id": session["session_id"],
         "export_root": str(export_root),
+        "export_mode": export_mode,
         "manifest_path": manifest_path,
         "migration_list_path": migration_list_path,
         "copied_file_count": len(items),

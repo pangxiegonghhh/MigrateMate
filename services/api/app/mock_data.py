@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import csv
 from datetime import datetime, timezone
+from pathlib import Path
 
 from decision_engine import build_recommendations
+from device_detector import list_devices as detect_devices
 from duplicate_detector import analyze_duplicates as run_duplicate_analysis
 from export_executor import execute_export
 from risk_detector import analyze_risks as run_risk_analysis
@@ -20,7 +22,7 @@ from version_detector import analyze_versions as run_version_analysis
 def health() -> dict:
     return {
         "service": "migration-smart-drive-api",
-        "version": "0.15.0-day15",
+        "version": "0.17.0-day17",
         "status": "ok",
         "time": datetime.now(timezone.utc).isoformat(),
     }
@@ -61,10 +63,39 @@ def files() -> list[dict]:
     return persisted_files if persisted_files else scan_files()
 
 
-def create_scan_session() -> dict:
-    previous_items = list_files()
-    scan = scan_dataset(previous_items)
-    session = build_scan_session(scan["items"], scan["performance"])
+def devices(extra_roots: list[str] | None = None) -> dict:
+    return detect_devices(extra_roots)
+
+
+def _scan_config(payload: dict | None = None) -> dict:
+    payload = payload or {}
+    source_mode = payload.get("source_mode") or "demo"
+    if source_mode not in {"demo", "path", "device"}:
+        source_mode = "demo"
+    root_path = payload.get("root_path")
+    dataset_root = DATASET_ROOT if source_mode == "demo" else Path(root_path or DATASET_ROOT)
+    return {
+        "source_mode": source_mode,
+        "dataset_root": dataset_root,
+        "device_id": payload.get("device_id"),
+    }
+
+
+def create_scan_session(payload: dict | None = None) -> dict:
+    config = _scan_config(payload)
+    previous_items = list_files() if config["source_mode"] == "demo" else []
+    scan = scan_dataset(
+        previous_items,
+        dataset_root=config["dataset_root"],
+        source_mode=config["source_mode"],
+    )
+    session = build_scan_session(
+        scan["items"],
+        scan["performance"],
+        dataset_root=config["dataset_root"],
+        source_mode=config["source_mode"],
+        device_id=config["device_id"],
+    )
     return save_scan(session, scan["items"], scan["errors"])
 
 
@@ -165,5 +196,7 @@ def search_results(query: str, session_id: str | None = None, top_k: int = 5) ->
 def export_plan(
     session_id: str | None = None,
     accepted_recommendation_ids: list[str] | None = None,
+    export_mode: str = "local_preview",
+    export_target_path: str | None = None,
 ) -> dict:
-    return execute_export(session_id, accepted_recommendation_ids)
+    return execute_export(session_id, accepted_recommendation_ids, export_mode, export_target_path)

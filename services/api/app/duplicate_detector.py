@@ -5,8 +5,8 @@ from difflib import SequenceMatcher
 from itertools import combinations
 import re
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
-from scanner import DATASET_ROOT
 from storage import (
     duplicate_summary,
     get_scan_session,
@@ -80,8 +80,8 @@ def _style_colors(value: str | None) -> list[str]:
     return re.findall(r"(?:fill|stroke)\s*:\s*([^;]+)", value, flags=re.IGNORECASE)
 
 
-def _svg_features(item: dict) -> dict | None:
-    path = DATASET_ROOT / item["path"]
+def _svg_features(item: dict, dataset_root: str) -> dict | None:
+    path = Path(dataset_root) / item["path"]
     try:
         root = ET.fromstring(path.read_text(encoding="utf-8", errors="ignore"))
     except (OSError, ET.ParseError):
@@ -191,7 +191,7 @@ def _connected_components(paths: list[str], pairs: list[tuple[str, str, float]])
     return [sorted(component) for component in grouped.values() if len(component) > 1]
 
 
-def _near_image_groups(items: list[dict]) -> tuple[list[dict], int]:
+def _near_image_groups(items: list[dict], dataset_root: str) -> tuple[list[dict], int]:
     image_items = [item for item in items if item["extension"] in IMAGE_EXTENSIONS]
     features: dict[str, dict] = {}
     unsupported = 0
@@ -200,7 +200,7 @@ def _near_image_groups(items: list[dict]) -> tuple[list[dict], int]:
         if item["extension"] != ".svg":
             unsupported += 1
             continue
-        feature = _svg_features(item)
+        feature = _svg_features(item, dataset_root)
         if feature:
             features[item["path"]] = feature
         else:
@@ -246,7 +246,7 @@ def analyze_duplicates(session_id: str | None = None) -> dict:
 
     items = list_files(session["session_id"])
     exact_groups = _exact_groups(items)
-    near_groups, unsupported_image_count = _near_image_groups(items)
+    near_groups, unsupported_image_count = _near_image_groups(items, session["dataset_root"])
     policy = {
         "exact_strategy": "sha256",
         "near_image_strategy": "svg_structural_fingerprint",

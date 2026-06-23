@@ -1,0 +1,13 @@
+{
+  "name": "migratemate-desktop",
+  "version": "0.17.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0"
+  }
+}

@@ -1,11 +1,24 @@
-const API = new URLSearchParams(window.location.search).get("api") || "http://127.0.0.1:8710";
+window.__MIGRATEMATE_APP_JS_LOADED = true;
+window.__MIGRATEMATE_BOOT_STEP = "app.js 开始执行";
+
+function markBoot(step) {
+  window.__MIGRATEMATE_BOOT_STEP = step;
+}
+
+const urlParams = new URLSearchParams(window.location.search);
+const API = urlParams.get("api") || "/api";
 let sessionId = null;
 
+markBoot("读取 DOM 节点");
 const statsEl = document.querySelector("#stats");
 const recsEl = document.querySelector("#recommendations");
 const resultsEl = document.querySelector("#searchResults");
 const exportEl = document.querySelector("#exportPlan");
+const appStatusEl = document.querySelector("#appStatus");
+const scanCtaStatusEl = document.querySelector("#scanCtaStatus");
 const datasetEl = document.querySelector("#datasetSummary");
+const deviceEl = document.querySelector("#deviceSummary");
+const deviceStatusEl = document.querySelector("#deviceStatus");
 const scanSummaryEl = document.querySelector("#scanSummary");
 const scanFilesEl = document.querySelector("#scanFiles");
 const storageEl = document.querySelector("#storageSummary");
@@ -29,14 +42,25 @@ const searchBtn = document.querySelector("#search");
 const buildSearchIndexBtn = document.querySelector("#buildSearchIndex");
 const exportBtn = document.querySelector("#export");
 const refreshDatasetBtn = document.querySelector("#refreshDataset");
+const refreshDevicesBtn = document.querySelector("#refreshDevices");
+const scanManualPathBtn = document.querySelector("#scanManualPath");
+const manualRootPathInput = document.querySelector("#manualRootPath");
+const exportModeEl = document.querySelector("#exportMode");
+const exportTargetPathEl = document.querySelector("#exportTargetPath");
 const runAnalysisBtn = document.querySelector("#runAnalysis");
 const acceptAllBtn = document.querySelector("#acceptAllRecommendations");
 const workflowEl = document.querySelector("#workflow");
 const viewTabs = document.querySelectorAll("[data-view-target]");
 const viewPanels = document.querySelectorAll("[data-view]");
+
+markBoot("初始化状态变量");
 const recommendationDecisions = {};
 let latestRecommendations = [];
 let latestRecommendationPayload = null;
+let latestDevices = [];
+let selectedDevice = null;
+let previousDeviceIds = new Set();
+const isTauri = urlParams.get("mode") === "desktop" || Boolean(window.__TAURI_INTERNALS__ || window.__TAURI__);
 const workflowState = {
   scan: "waiting",
   text: "waiting",
@@ -67,6 +91,26 @@ async function withButtonBusy(button, label, action) {
   }
 }
 
+function bindClick(element, action) {
+  if (!element) return;
+  element.addEventListener("click", action);
+}
+
+async function fetchJson(url, options = {}, timeoutMs = 12000) {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      throw new Error(data.error_message || data.error || `HTTP ${res.status}`);
+    }
+    return data;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
 function renderBusy(message) {
   return `
     <article class="row busy-row">
@@ -86,6 +130,42 @@ function setSearchStatus(message) {
   }
   searchStatusEl.hidden = false;
   searchStatusEl.innerHTML = `<span class="spinner" aria-hidden="true"></span><strong>${message}</strong>`;
+}
+
+function setAppStatus(message, busy = false, level = "info") {
+  if (!appStatusEl) return;
+  if (!message) {
+    appStatusEl.hidden = true;
+    appStatusEl.innerHTML = "";
+    appStatusEl.className = "status-strip global-status";
+    return;
+  }
+  appStatusEl.hidden = false;
+  appStatusEl.className = `status-strip global-status ${level}`;
+  appStatusEl.innerHTML = `${busy ? '<span class="spinner" aria-hidden="true"></span>' : ""}<strong>${message}</strong>`;
+}
+
+function setCtaStatus(message, busy = false, level = "info") {
+  if (!scanCtaStatusEl) return;
+  scanCtaStatusEl.className = `cta-status ${level}`;
+  scanCtaStatusEl.innerHTML = `${busy ? '<span class="spinner" aria-hidden="true"></span>' : ""}<span>${message}</span>`;
+}
+
+function setDeviceStatus(message, busy = false) {
+  if (!deviceStatusEl) return;
+  if (!message) {
+    deviceStatusEl.hidden = true;
+    deviceStatusEl.innerHTML = "";
+    return;
+  }
+  deviceStatusEl.hidden = false;
+  deviceStatusEl.innerHTML = `${busy ? '<span class="spinner" aria-hidden="true"></span>' : ""}<strong>${message}</strong>`;
+}
+
+function setScanStatus(message, busy = false, level = "info") {
+  setAppStatus(message, busy, level);
+  setCtaStatus(message, busy, level);
+  setDeviceStatus(message, busy);
 }
 
 function statCard(label, value) {
@@ -228,6 +308,82 @@ async function refreshRecommendations() {
   const recRes = await fetch(`${API}/recommendations?session_id=${sessionId || ""}`);
   const recData = await recRes.json();
   renderRecommendations(recData);
+}
+
+function renderDevices(data) {
+  latestDevices = data.devices || [];
+  if (selectedDevice && !latestDevices.some((device) => device.id === selectedDevice.id)) {
+    setDeviceStatus(`设备已拔出：${selectedDevice.name}，写回 U 盘已暂不可用。`);
+    selectedDevice = null;
+  }
+
+  const cards = latestDevices
+    .map((device) => {
+      const selected = selectedDevice?.id === device.id;
+      const signals = device.signals || {};
+      const signalText = [
+        signals.name_contains_sandisk ? "卷名含 SanDisk" : "",
+        signals.has_manifest ? "已有 manifest" : "",
+        signals.writable ? "可写" : "只读/未知",
+        signals.removable_hint ? "疑似移动盘" : "",
+      ]
+        .filter(Boolean)
+        .join(" / ");
+      return `
+        <article class="row ${selected ? "device-selected" : ""}">
+          <strong>${device.name}</strong>
+          <span>${device.is_sandisk_candidate ? "SanDisk / 移动盘候选" : "普通挂载目录"}</span>
+          <p><code>${device.root_path}</code></p>
+          <p>${signalText || "暂无设备信号"}</p>
+          <div class="button-group">
+            <button type="button" data-device-action="select" data-device-id="${device.id}">设为当前设备</button>
+            <button type="button" data-device-action="scan" data-device-id="${device.id}">扫描此设备</button>
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+
+  deviceEl.innerHTML =
+    cards ||
+    `<article class="row"><strong>未检测到移动盘</strong><p>可插入 SanDisk U 盘后点击“刷新设备”，或直接输入真实路径扫描。</p></article>`;
+}
+
+async function refreshDevices({ silent = false } = {}) {
+  if (!silent) setScanStatus("正在刷新移动盘列表", true);
+  const data = await fetchJson(`${API}/devices`, {}, 8000);
+  const currentIds = new Set((data.devices || []).map((device) => device.id));
+  const connected = (data.devices || []).filter((device) => !previousDeviceIds.has(device.id));
+  const removed = [...previousDeviceIds].filter((id) => !currentIds.has(id));
+  previousDeviceIds = currentIds;
+  renderDevices(data);
+  if (isTauri && connected.length) {
+    setActiveView("diagnostics");
+    setDeviceStatus(`检测到新设备：${connected[0].name}，可以开始扫描。`);
+  } else if (isTauri && removed.length) {
+    setDeviceStatus("检测到设备拔出，写回前请重新选择设备。");
+  } else if (!silent) {
+    setScanStatus(`已刷新，发现 ${(data.devices || []).length} 个挂载设备。`);
+  }
+}
+
+function selectDevice(deviceId) {
+  selectedDevice = latestDevices.find((device) => device.id === deviceId) || null;
+  if (selectedDevice) {
+    manualRootPathInput.value = selectedDevice.root_path;
+    exportTargetPathEl.value = `${selectedDevice.root_path.replace(/[\\/]$/, "")}/MigrateMate`;
+    renderDevices({ devices: latestDevices });
+    setDeviceStatus(`当前设备：${selectedDevice.name}`);
+  }
+}
+
+function deviceRank(device) {
+  const name = `${device.name || ""} ${device.root_path || ""}`.toLowerCase();
+  if (name.includes("sandisk") || name.includes("闪迪")) return 0;
+  if (device.has_manifest || device.signals?.has_manifest) return 1;
+  if (device.is_sandisk_candidate) return 2;
+  if (device.writable || device.signals?.writable) return 3;
+  return 4;
 }
 
 function renderDatasetSummary(data) {
@@ -867,10 +1023,32 @@ async function refreshDataset() {
   renderDatasetSummary(data);
 }
 
-async function startScan() {
+async function startScan(payload = null) {
   updateWorkflow("scan", "running");
-  const res = await fetch(`${API}/scan/start`, { method: "POST" });
-  const data = await res.json();
+  setScanStatus(payload?.root_path ? `正在扫描：${payload.root_path}` : "正在扫描演示数据集", true);
+  const options = payload
+    ? {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }
+    : { method: "POST" };
+  let data;
+  try {
+    data = await fetchJson(`${API}/scan/start`, options, payload?.root_path ? 10 * 60 * 1000 : 30000);
+  } catch (error) {
+    updateWorkflow("scan", "failed");
+    setActiveView("diagnostics");
+    setScanStatus(`扫描失败：${String(error)}`, false, "error");
+    scanSummaryEl.innerHTML = `
+      <article class="row high">
+        <strong>扫描失败</strong>
+        <span>${payload?.root_path || "demo_dataset_v1"}</span>
+        <p>${String(error)}</p>
+      </article>
+    `;
+    return null;
+  }
   sessionId = data.session_id;
   renderStats(data.stats);
   renderScanSummary(data);
@@ -887,12 +1065,78 @@ async function startScan() {
   updateWorkflow("scan", "done");
   workflowState.export = "waiting";
   renderWorkflow();
+  setScanStatus(payload?.root_path ? `扫描完成：${payload.root_path}` : "演示数据集扫描完成", false, "success");
+  return data;
+}
+
+async function scanDevice(deviceId) {
+  const device = latestDevices.find((item) => item.id === deviceId);
+  if (!device) {
+    setActiveView("diagnostics");
+    setDeviceStatus("没有找到这个设备，请点击“刷新设备”后重试。");
+    return null;
+  }
+  selectedDevice = device;
+  manualRootPathInput.value = device.root_path;
+  exportTargetPathEl.value = `${device.root_path.replace(/[\\/]$/, "")}/MigrateMate`;
+  return startScan({
+    source_mode: "device",
+    root_path: device.root_path,
+    device_id: device.id,
+  });
+}
+
+async function startRealScan() {
+  setActiveView("diagnostics");
+  setScanStatus("正在查找 SanDisk / 移动盘", true);
+  try {
+    await refreshDevices({ silent: true });
+  } catch (error) {
+    updateWorkflow("scan", "failed");
+    setScanStatus(`刷新设备失败：${String(error)}`, false, "error");
+    return;
+  }
+
+  const device =
+    selectedDevice ||
+    [...latestDevices].sort((left, right) => deviceRank(left) - deviceRank(right))[0];
+
+  if (!device) {
+    updateWorkflow("scan", "waiting");
+    setScanStatus("未检测到移动盘。请确认 U 盘已挂载，或在下方输入 /Volumes/你的U盘卷名 后点击“输入路径扫描”。", false, "warning");
+    manualRootPathInput.focus();
+    return;
+  }
+
+  setScanStatus(`已选择设备：${device.name}，准备扫描`, true);
+  selectDevice(device.id);
+  await scanDevice(device.id);
+}
+
+async function scanManualPath() {
+  const rootPath = manualRootPathInput.value.trim();
+  if (!rootPath) {
+    setDeviceStatus("请输入 U 盘或文件夹路径。");
+    return;
+  }
+  selectedDevice = {
+    id: "manual-path",
+    name: rootPath.split(/[\\/]/).filter(Boolean).pop() || "Manual Path",
+    root_path: rootPath,
+  };
+  exportTargetPathEl.value = `${rootPath.replace(/[\\/]$/, "")}/MigrateMate`;
+  await startScan({
+    source_mode: "path",
+    root_path: rootPath,
+    device_id: "manual-path",
+  });
 }
 
 async function runFullAnalysis() {
   setActiveView("results");
   if (!sessionId) {
-    await startScan();
+    await startRealScan();
+    if (!sessionId) return;
   }
   await extractText();
   await analyzeDuplicates();
@@ -1017,6 +1261,8 @@ async function exportPlan() {
       body: JSON.stringify({
         session_id: sessionId,
         accepted_recommendation_ids: accepted.map((item) => item.id),
+        export_mode: exportModeEl?.value || "local_preview",
+        export_target_path: exportTargetPathEl?.value || undefined,
       }),
     });
     data = await res.json();
@@ -1133,42 +1379,58 @@ async function exportPlan() {
   exportEl.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-startScanBtn.addEventListener("click", () => withButtonBusy(startScanBtn, "扫描中", startScan));
-refreshScanBtn.addEventListener("click", () => withButtonBusy(refreshScanBtn, "刷新中", startScan));
-refreshStorageBtn.addEventListener("click", () => withButtonBusy(refreshStorageBtn, "刷新中", refreshStorage));
-refreshPerformanceBtn.addEventListener("click", () =>
+markBoot("绑定按钮事件");
+bindClick(startScanBtn, () => withButtonBusy(startScanBtn, "扫描中", startRealScan));
+bindClick(refreshScanBtn, () => withButtonBusy(refreshScanBtn, "刷新中", startScan));
+bindClick(refreshStorageBtn, () => withButtonBusy(refreshStorageBtn, "刷新中", refreshStorage));
+bindClick(refreshPerformanceBtn, () =>
   withButtonBusy(refreshPerformanceBtn, "刷新中", refreshPerformance)
 );
-prewarmCacheBtn.addEventListener("click", () => withButtonBusy(prewarmCacheBtn, "预热中", prewarmCache));
-extractTextBtn.addEventListener("click", () => withButtonBusy(extractTextBtn, "抽取中", extractText));
-analyzeDuplicatesBtn.addEventListener("click", () =>
+bindClick(prewarmCacheBtn, () => withButtonBusy(prewarmCacheBtn, "预热中", prewarmCache));
+bindClick(extractTextBtn, () => withButtonBusy(extractTextBtn, "抽取中", extractText));
+bindClick(analyzeDuplicatesBtn, () =>
   withButtonBusy(analyzeDuplicatesBtn, "分析中", analyzeDuplicates)
 );
-analyzeVersionsBtn.addEventListener("click", () =>
+bindClick(analyzeVersionsBtn, () =>
   withButtonBusy(analyzeVersionsBtn, "分析中", analyzeVersions)
 );
-analyzeRisksBtn.addEventListener("click", () => withButtonBusy(analyzeRisksBtn, "分析中", analyzeRisks));
-buildSearchIndexBtn.addEventListener("click", () =>
+bindClick(analyzeRisksBtn, () => withButtonBusy(analyzeRisksBtn, "分析中", analyzeRisks));
+bindClick(buildSearchIndexBtn, () =>
   withButtonBusy(buildSearchIndexBtn, "构建中", buildSearchIndex)
 );
-searchBtn.addEventListener("click", () => withButtonBusy(searchBtn, "检索中", search));
-exportBtn.addEventListener("click", () => withButtonBusy(exportBtn, "生成中", exportPlan));
-refreshDatasetBtn.addEventListener("click", () =>
+bindClick(searchBtn, () => withButtonBusy(searchBtn, "检索中", search));
+bindClick(exportBtn, () => withButtonBusy(exportBtn, "生成中", exportPlan));
+bindClick(refreshDatasetBtn, () =>
   withButtonBusy(refreshDatasetBtn, "刷新中", refreshDataset)
 );
-runAnalysisBtn.addEventListener("click", () => withButtonBusy(runAnalysisBtn, "分析中", runFullAnalysis));
-acceptAllBtn.addEventListener("click", acceptAllRecommendations);
+bindClick(refreshDevicesBtn, () => withButtonBusy(refreshDevicesBtn, "刷新中", refreshDevices));
+bindClick(scanManualPathBtn, () => withButtonBusy(scanManualPathBtn, "扫描中", scanManualPath));
+bindClick(runAnalysisBtn, () => withButtonBusy(runAnalysisBtn, "分析中", runFullAnalysis));
+bindClick(acceptAllBtn, acceptAllRecommendations);
 viewTabs.forEach((tab) => {
-  tab.addEventListener("click", () => setActiveView(tab.dataset.viewTarget));
+  bindClick(tab, () => setActiveView(tab.dataset.viewTarget));
 });
-recsEl.addEventListener("click", (event) => {
+bindClick(recsEl, (event) => {
   const button = event.target.closest("[data-rec-action]");
   if (!button) return;
   setRecommendationDecision(button.dataset.recId, button.dataset.recAction);
 });
+bindClick(deviceEl, (event) => {
+  const button = event.target.closest("[data-device-action]");
+  if (!button) return;
+  const action = button.dataset.deviceAction;
+  const deviceId = button.dataset.deviceId;
+  if (action === "select") selectDevice(deviceId);
+  if (action === "scan") withButtonBusy(button, "扫描中", () => scanDevice(deviceId));
+});
 
+markBoot("渲染迁移流程");
 renderWorkflow();
+setScanStatus(isTauri ? "桌面壳已加载，点击“开始真实扫描”会查找并扫描 U 盘。" : "Web 模式已加载。", false);
+window.__MIGRATEMATE_APP_READY = true;
+markBoot("初始化完成");
 refreshDataset();
+refreshDevices({ silent: true });
 refreshStorage();
 refreshPerformance();
 refreshTextSummary();
@@ -1177,4 +1439,10 @@ refreshVersionSummary();
 refreshSearchIndexSummary();
 refreshRiskSummary();
 refreshRecommendations();
-startScan();
+if (isTauri) {
+  setActiveView("diagnostics");
+  setDeviceStatus("桌面模式已启用，正在监听移动盘变化。");
+  window.setInterval(() => refreshDevices({ silent: true }), 2000);
+} else {
+  startScan();
+}

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MigrateMate",
+  "version": "0.17.0",
+  "identifier": "com.migratemate.desktop",
+  "build": {
+    "devUrl": "http://127.0.0.1:5173/?mode=desktop",
+    "frontendDist": "../../web/src"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "MigrateMate",
+        "width": 1180,
+        "height": 820,
+        "resizable": true
+      }
+    ]
+  },
+  "bundle": {
+    "active": false,
+    "targets": "all"
+  }
+}

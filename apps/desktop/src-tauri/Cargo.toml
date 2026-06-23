@@ -1,0 +1,15 @@
+[package]
+name = "migratemate"
+version = "0.17.0"
+description = "MigrateMate desktop shell"
+authors = ["MigrateMate"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

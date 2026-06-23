@@ -43,6 +43,8 @@ def init_db(conn: sqlite3.Connection) -> None:
           scanner_version TEXT NOT NULL,
           dataset_root TEXT NOT NULL,
           source_roots_json TEXT NOT NULL,
+          source_mode TEXT NOT NULL DEFAULT 'demo',
+          device_id TEXT,
           started_at TEXT NOT NULL,
           completed_at TEXT,
           file_count INTEGER NOT NULL,
@@ -275,6 +277,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         """
     )
     _ensure_column(conn, "scan_sessions", "elapsed_ms", "REAL NOT NULL DEFAULT 0")
+    _ensure_column(conn, "scan_sessions", "source_mode", "TEXT NOT NULL DEFAULT 'demo'")
+    _ensure_column(conn, "scan_sessions", "device_id", "TEXT")
     _ensure_column(conn, "scan_sessions", "new_files", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "scan_sessions", "changed_files", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "scan_sessions", "reused_fingerprints", "INTEGER NOT NULL DEFAULT 0")
@@ -319,11 +323,11 @@ def save_scan(session: dict, items: list[dict], errors: list[dict] | None = None
             """
             INSERT OR REPLACE INTO scan_sessions (
               session_id, status, scanner_version, dataset_root, source_roots_json,
-              started_at, completed_at, file_count, fingerprinted_files, total_bytes,
+              source_mode, device_id, started_at, completed_at, file_count, fingerprinted_files, total_bytes,
               extension_counts_json, source_root_counts_json, error_code, error_message,
               elapsed_ms, new_files, changed_files, reused_fingerprints, removed_files,
               scan_error_count, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 session["session_id"],
@@ -331,6 +335,8 @@ def save_scan(session: dict, items: list[dict], errors: list[dict] | None = None
                 session["scanner_version"],
                 session["dataset_root"],
                 json.dumps(session["source_roots"], ensure_ascii=False),
+                session.get("source_mode", "demo"),
+                session.get("device_id"),
                 session["started_at"],
                 session.get("completed_at"),
                 stats["file_count"],
@@ -423,6 +429,8 @@ def _session_from_row(row: sqlite3.Row) -> dict:
         "scanner_version": row["scanner_version"],
         "dataset_root": row["dataset_root"],
         "source_roots": json.loads(row["source_roots_json"]),
+        "source_mode": row["source_mode"],
+        "device_id": row["device_id"],
         "started_at": row["started_at"],
         "completed_at": row["completed_at"],
         "stats": {
@@ -670,6 +678,10 @@ def text_summary(session_id: str | None = None) -> dict:
 def save_duplicate_analysis(session_id: str, analysis: dict) -> dict:
     created_at = now_iso()
     groups = analysis.get("groups", [])
+
+    def scoped_group_id(group: dict) -> str:
+        return f"{session_id}:{group['group_id']}"
+
     with connect() as conn:
         existing = conn.execute(
             "SELECT group_id FROM duplicate_groups WHERE session_id = ?",
@@ -706,7 +718,7 @@ def save_duplicate_analysis(session_id: str, analysis: dict) -> dict:
             """,
             [
                 (
-                    group["group_id"],
+                    scoped_group_id(group),
                     session_id,
                     group["group_type"],
                     group["title"],
@@ -724,10 +736,11 @@ def save_duplicate_analysis(session_id: str, analysis: dict) -> dict:
 
         item_rows = []
         for group in groups:
+            stored_group_id = scoped_group_id(group)
             for item in group["items"]:
                 item_rows.append(
                     (
-                        group["group_id"],
+                        stored_group_id,
                         session_id,
                         item["file_id"],
                         item["sha256"],
@@ -839,6 +852,10 @@ def duplicate_summary(session_id: str | None = None, policy: dict | None = None)
 def save_version_analysis(session_id: str, analysis: dict) -> dict:
     created_at = now_iso()
     groups = analysis.get("groups", [])
+
+    def scoped_group_id(group: dict) -> str:
+        return f"{session_id}:{group['group_id']}"
+
     with connect() as conn:
         existing = conn.execute(
             "SELECT group_id FROM version_groups WHERE session_id = ?",
@@ -874,7 +891,7 @@ def save_version_analysis(session_id: str, analysis: dict) -> dict:
             """,
             [
                 (
-                    group["group_id"],
+                    scoped_group_id(group),
                     session_id,
                     group["title"],
                     group["reason"],
@@ -890,10 +907,11 @@ def save_version_analysis(session_id: str, analysis: dict) -> dict:
 
         item_rows = []
         for group in groups:
+            stored_group_id = scoped_group_id(group)
             for item in group["items"]:
                 item_rows.append(
                     (
-                        group["group_id"],
+                        stored_group_id,
                         session_id,
                         item["file_id"],
                         item["sha256"],

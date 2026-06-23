@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,6 +15,7 @@ from mock_data import (
     build_search_index,
     create_scan_session,
     dataset_summary,
+    devices,
     duplicates_summary,
     extract_document_texts,
     export_plan,
@@ -28,6 +30,7 @@ from mock_data import (
     search_summary,
     versions_summary,
 )
+from web_server import render_index
 
 
 def main() -> None:
@@ -63,6 +66,49 @@ def main() -> None:
     prewarm = prewarm_caches(session["session_id"])
     assert prewarm["status"] == "completed"
     assert prewarm["after"]["cache_records"] >= 20
+    with tempfile.TemporaryDirectory(prefix="SANDISK_MigrateMate_") as tmp:
+        device_root = Path(tmp)
+        (device_root / ".sandisk_ai").mkdir()
+        (device_root / ".sandisk_ai" / "manifest.json").write_text("{}", encoding="utf-8")
+        (device_root / "Study").mkdir()
+        (device_root / "Study" / "notes.txt").write_text("机器学习 课程资料\n", encoding="utf-8")
+        (device_root / "secret.env").write_text("API_KEY=abc1234567890\n", encoding="utf-8")
+        (device_root / ".Trashes").mkdir()
+        (device_root / ".Trashes" / "ignored.txt").write_text("ignored\n", encoding="utf-8")
+        detected = devices([str(device_root)])
+        resolved_device_root = str(device_root.resolve())
+        assert any(item["has_manifest"] and item["root_path"] == resolved_device_root for item in detected["devices"])
+        path_session = create_scan_session(
+            {
+                "source_mode": "path",
+                "root_path": str(device_root),
+                "device_id": "test-sandisk",
+            }
+        )
+        assert path_session["source_mode"] == "path"
+        assert path_session["dataset_root"] == resolved_device_root
+        path_files = persisted_files(path_session["session_id"])
+        assert {item["path"] for item in path_files} == {"Study/notes.txt", "secret.env"}
+        path_text = extract_document_texts(path_session["session_id"])
+        assert path_text["status_counts"].get("extracted", 0) + path_text["status_counts"].get("cached", 0) == 2
+        path_risks = analyze_risks(path_session["session_id"])
+        assert path_risks["risk_file_count"] == 1
+        path_recs = recommendations(path_session["session_id"])
+        writeback = export_plan(
+            path_session["session_id"],
+            [item["id"] for item in path_recs["recommendations"]],
+            "writeback",
+            str(device_root / "MigrateMate"),
+        )
+        assert writeback["status"] == "completed"
+        assert writeback["export_mode"] == "writeback"
+        assert (device_root / "MigrateMate" / writeback["manifest_path"]).exists()
+        try:
+            export_plan(path_session["session_id"], None, "writeback", str(device_root.parent / "escape"))
+        except ValueError as exc:
+            assert "inside the selected device root" in str(exc)
+        else:
+            raise AssertionError("writeback escape path should be rejected")
     text_summary = extract_document_texts(session["session_id"])
     assert text_summary["status_counts"].get("extracted", 0) + text_summary["status_counts"].get("cached", 0) >= 20
     assert text_summary["status_counts"]["unsupported"] >= 1
@@ -221,11 +267,42 @@ def main() -> None:
     assert 'id="runAnalysis"' in app_html
     assert 'id="prewarmCache"' in app_html
     assert 'id="performanceSummary"' in app_html
+    assert 'id="refreshDevices"' in app_html
+    assert 'id="manualRootPath"' in app_html
+    assert 'id="appStatus"' in app_html
+    assert 'id="scanCtaStatus"' in app_html
+    assert "__MIGRATEMATE_APP_READY" in app_html
+    assert "__MIGRATEMATE_APP_JS_LOADED" in app_html
+    assert "__MIGRATEMATE_BOOT_STEP" in app_html
+    assert 'src="./app.js"' in app_html
+    desktop_html = render_index(inline_app_js=True).decode("utf-8")
+    assert 'src="./app.js"' not in desktop_html
+    assert "__MIGRATEMATE_DESKTOP_INLINE_APP_JS" in desktop_html
+    assert "window.__MIGRATEMATE_APP_JS_LOADED = true" in desktop_html
+    assert 'id="exportMode"' in app_html
     assert "执行真实导出" in app_html
     assert "runFullAnalysis" in app_js
+    assert "startRealScan" in app_js
+    assert "setScanStatus" in app_js
+    assert "10 * 60 * 1000" in app_js
+    assert '|| "/api"' in app_js
+    assert "__MIGRATEMATE_APP_JS_LOADED" in app_js
+    assert "markBoot" in app_js
     assert "refreshPerformance" in app_js
+    assert "refreshDevices" in app_js
+    assert "scanDevice" in app_js
     assert "setActiveView" in app_js
-    print("Day 15 performance smoke test passed.")
+    tauri_conf = ROOT / "apps" / "desktop" / "src-tauri" / "tauri.conf.json"
+    assert tauri_conf.exists()
+    assert "desktop-dev" in (ROOT / "Makefile").read_text(encoding="utf-8")
+    web_server_source = (ROOT / "scripts" / "web_server.py").read_text(encoding="utf-8")
+    desktop_dev_source = (ROOT / "scripts" / "desktop_dev.py").read_text(encoding="utf-8")
+    assert "_proxy_api" in web_server_source
+    assert "backend_unavailable" in web_server_source
+    assert "process exited unexpectedly" in desktop_dev_source
+    assert "MigrateMate" in tauri_conf.read_text(encoding="utf-8")
+    assert "?mode=desktop" in tauri_conf.read_text(encoding="utf-8")
+    print("Day 17 USB linkage smoke test passed.")
 
 
 if __name__ == "__main__":

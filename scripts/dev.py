@@ -33,6 +33,10 @@ def main() -> int:
             args.api_host,
             "--port",
             args.web_port,
+            "--api-host",
+            args.api_host,
+            "--api-port",
+            args.api_port,
         ],
     ]
     processes = [subprocess.Popen(cmd, cwd=ROOT) for cmd in commands]
