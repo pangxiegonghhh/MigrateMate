@@ -5,6 +5,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from decision_engine import build_recommendations
+from ai_review import providers_status, run_ai_review, test_provider
+from deep_review import build_deep_preview, run_deep_review
+from directory_planner import directory_plan_preview as build_directory_plan_preview
+from directory_planner import run_directory_plan as execute_directory_plan
+from directory_locator import locate_directory_target
 from device_detector import list_devices as detect_devices
 from duplicate_detector import analyze_duplicates as run_duplicate_analysis
 from export_executor import execute_export
@@ -12,7 +17,11 @@ from risk_detector import analyze_risks as run_risk_analysis
 from scanner import DATASET_ROOT, scan_dataset, scan_files, scan_session as build_scan_session
 from search_engine import build_search_index as run_search_index
 from search_engine import search_results as run_search_results
+from preflight_search import preflight_search as run_preflight_search
 from storage import duplicate_summary, get_scan_session, list_files, risk_summary, save_scan, storage_summary, version_summary
+from storage import ai_deep_review_summary as persisted_ai_deep_review_summary
+from storage import directory_plan_summary as persisted_directory_plan_summary
+from storage import ai_review_summary as persisted_ai_review_summary
 from storage import performance_summary as persisted_performance_summary
 from storage import search_summary as persisted_search_summary
 from text_extractor import extract_texts
@@ -181,6 +190,80 @@ def recommendations(session_id: str | None = None) -> dict:
     return build_recommendations(session_id)
 
 
+def ai_providers() -> dict:
+    return providers_status()
+
+
+def test_ai_provider(provider_id: str | None = None) -> dict:
+    return test_provider(provider_id)
+
+
+def run_ai_reviews(
+    session_id: str | None = None,
+    provider_id: str | None = None,
+    allow_paid: bool = False,
+) -> dict:
+    return run_ai_review(session_id, provider_id, allow_paid)
+
+
+def ai_reviews_summary(session_id: str | None = None) -> dict:
+    return persisted_ai_review_summary(session_id)
+
+
+def deep_review_preview(
+    session_id: str | None = None,
+    recommendation_id: str | None = None,
+    provider_id: str | None = None,
+    requested_file_count: object = 10,
+) -> dict:
+    return build_deep_preview(session_id, recommendation_id, provider_id, requested_file_count)
+
+
+def run_deep_reviews(
+    session_id: str | None = None,
+    recommendation_id: str | None = None,
+    provider_id: str | None = None,
+    allow_paid: bool = False,
+    confirmed: bool = False,
+    requested_file_count: object = 10,
+) -> dict:
+    return run_deep_review(
+        session_id,
+        recommendation_id,
+        provider_id,
+        allow_paid,
+        confirmed,
+        requested_file_count,
+    )
+
+
+def deep_reviews_summary(
+    session_id: str | None = None,
+    recommendation_id: str | None = None,
+) -> dict:
+    return persisted_ai_deep_review_summary(session_id, recommendation_id)
+
+
+def directory_plan_preview(
+    session_id: str | None = None,
+    provider_id: str | None = None,
+) -> dict:
+    return build_directory_plan_preview(session_id, provider_id)
+
+
+def run_directory_plans(
+    session_id: str | None = None,
+    provider_id: str | None = None,
+    allow_paid: bool = False,
+    confirmed: bool = False,
+) -> dict:
+    return execute_directory_plan(session_id, provider_id, allow_paid, confirmed)
+
+
+def directory_plan_summary(session_id: str | None = None) -> dict:
+    return persisted_directory_plan_summary(session_id)
+
+
 def build_search_index(session_id: str | None = None) -> dict:
     return run_search_index(session_id)
 
@@ -191,6 +274,14 @@ def search_summary(session_id: str | None = None) -> dict:
 
 def search_results(query: str, session_id: str | None = None, top_k: int = 5) -> dict:
     return run_search_results(query, session_id, top_k)
+
+
+def preflight_search(root_path: str | None = None, query: str | None = None, top_k: int = 10) -> dict:
+    return run_preflight_search(root_path, query, top_k)
+
+
+def directory_locate(session_id: str | None = None, query: str | None = None, top_k: int = 10) -> dict:
+    return locate_directory_target(session_id, query, top_k)
 
 
 def export_plan(

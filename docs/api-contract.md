@@ -23,7 +23,16 @@ Day 2 mock API runs at `http://127.0.0.1:8710`.
 | POST | `/risks/analyze` | Analyze PII and secret risks |
 | GET | `/scan/{session_id}` | Read persisted scan status |
 | GET | `/files?session_id=` | Read persisted scanned files |
+| GET | `/preflight/search?root_path=&q=` | Search filenames/paths before scan without hashing or AI |
 | GET | `/search?q=&session_id=` | Search real BGE + FAISS results |
+| GET | `/directory/locate?session_id=&q=` | Locate where a file ended up after planning/export |
+| GET | `/ai/providers` | Read AI review provider status and free-quota state |
+| POST | `/ai/providers/test` | Test one AI review provider without saving API keys |
+| POST | `/ai/reviews/run?session_id=` | Run AI review for current recommendation cards |
+| GET | `/ai/reviews/summary?session_id=` | Read persisted AI review result summary |
+| GET | `/directory/plan/preview?session_id=` | Preview redacted AI directory planning context |
+| POST | `/directory/plan/run?session_id=` | Generate and persist an AI/mock directory plan |
+| GET | `/directory/plan/summary?session_id=` | Read persisted directory plan |
 | POST | `/export` | Execute Day 13 export into `data/exports/<session_id>/` |
 
 ## Day 16 Devices and Source-Aware Scan
@@ -163,7 +172,112 @@ Findings include masked values only. Day 11 does not expose full phone numbers, 
 }
 ```
 
-The frontend confirmation state is client-side for Day 12: each card can be marked as `accepted`, `pending`, or `rejected`. Day 13 will replace the mock export preview with persisted export execution.
+The frontend confirmation state is client-side for Day 12: each card can be marked as `accepted`, `pending`, or `rejected`.
+
+## AI Review
+
+`POST /ai/reviews/run?session_id=` reviews only the current session's recommendation cards. The first implementation keeps local decisions as the source of truth and stores a compact model review result per recommendation. It does not save API keys or raw sensitive text. The frontend can pass a selected provider; paid providers require `allow_paid: true`.
+
+```json
+{
+  "provider_id": "zhipu_glm_flash",
+  "allow_paid": false
+}
+```
+
+The configured default can be DeepSeek V4 Pro (`deepseek-v4-pro`). Free/trial fallbacks include 阿里百炼 Qwen trial quota and SiliconFlow free models. 智谱 GLM Air and other paid endpoints require explicit confirmation and are never called silently.
+
+While the batch is running, `GET /ai/reviews/summary?session_id=...` returns incremental state:
+
+```json
+{
+  "status": "running",
+  "reviewed_count": 2,
+  "total_count": 8,
+  "current_item": "保留最新版：课程报告.pdf",
+  "progress_percent": 25,
+  "results": []
+}
+```
+
+The Web client polls this endpoint once per second. Completed card results appear immediately instead of waiting for the whole batch.
+
+### Single-card deep review
+
+`GET /ai/reviews/deep/preview?session_id=...&recommendation_id=...&provider_id=...&requested_file_count=10` prepares an in-memory authorization preview. `requested_file_count` accepts `5`, `10`, `20`, `50`, or `all`. It returns up to 10 files for UI inspection while cost and coverage statistics reflect the full selected range. Each selected file contributes at most 3 redacted text segments.
+
+`POST /ai/reviews/deep/run` requires explicit confirmation:
+
+```json
+{
+  "session_id": "scan-2026-05-25-day5-001",
+  "recommendation_id": "rec-rebuild-tree",
+  "provider_id": "deepseek_v4_pro",
+  "requested_file_count": "all",
+  "allow_paid": true,
+  "confirmed": true
+}
+```
+
+`all` runs in batches of 50 files and then performs one aggregate model call. `GET /ai/reviews/deep/summary?session_id=...&recommendation_id=...` returns stage, completed/total batches, estimated price range, actual token usage, and actual DeepSeek cost. Only results and usage metadata are persisted; snippets and request content are not stored. Near-duplicate image cards return `vision_model_required` until a visual model is connected.
+
+```json
+{
+  "session_id": "scan-2026-05-25-day5-001",
+  "status": "completed",
+  "provider_id": "zhipu_glm_flash",
+  "quota_status": "unknown",
+  "switched_provider_notice": null,
+  "paid_confirmation_required": false,
+  "results": [
+    {
+      "recommendation_id": "rec-rebuild-tree",
+      "local_judgment": "生成目录计划，Day 13 再执行真实复制和 manifest 写回。",
+      "model_review": "同意，目录重构建议可采纳",
+      "model_rationale": "目标目录与文件类别匹配，作为迁移后的复查结构比较清晰。",
+      "model_action": "agree",
+      "confidence": 0.76
+    }
+  ]
+}
+```
+
+`GET /ai/providers` returns `quota_remaining: null` and `quota_label: "免费额度未知"` when a provider has no official balance API available. Quota-exhausted signals such as 阿里百炼 `AllocationQuota.FreeTierOnly` are represented through `quota_status: "exhausted"` once detected. The frontend only shows local judgment and model review in suggestion cards; provider, cache, and prompt diagnostics stay in advanced diagnostics.
+
+## AI Directory Planning
+
+`GET /directory/plan/preview?session_id=...&provider_id=...` returns the redacted planning context and cost preview. It sends only file metadata, risk levels, duplicate/version hints, and redacted snippets.
+
+`POST /directory/plan/run?session_id=...` requires explicit confirmation:
+
+```json
+{
+  "provider_id": "aliyun_bailian_qwen",
+  "allow_paid": false,
+  "confirmed": true
+}
+```
+
+The persisted result is reused by export. When no API key is configured, the planner uses a local mock plan so the demo remains available. High/medium risk files are always forced into privacy directories, even if a model suggests another target.
+
+```json
+{
+  "status": "completed",
+  "planner_version": "directory-plan-v1",
+  "directory_plan_source": "mock",
+  "tree": ["学习资料/机器学习/", "隐私与凭据/高风险待确认/"],
+  "items": [
+    {
+      "source_path": "from_laptop/Study/机器学习-第03讲-特征工程.md",
+      "target_path": "学习资料/机器学习/机器学习-第03讲-特征工程.md",
+      "reason": "文件名或摘要显示为机器学习资料。",
+      "confidence": 0.78
+    }
+  ],
+  "unmapped_items": [],
+  "actual_cost": 0
+}
+```
 
 ## Day 13 Export Execution
 
@@ -200,6 +314,8 @@ Response:
   "migration_list_path": "迁移清单.md",
   "copied_file_count": 21,
   "skipped_file_count": 3,
+  "used_directory_plan": true,
+  "directory_plan_source": "mock",
   "accepted_recommendation_ids": [],
   "tree": [],
   "sample_items": [],
@@ -207,16 +323,15 @@ Response:
 }
 ```
 
-`export_mode` defaults to `local_preview`. `writeback` writes into `export_target_path`, which must be a subdirectory of the selected session root; if omitted it defaults to `<device_root>/MigrateMate`. The manifest includes `app_name: "MigrateMate"`, `created_by: "local-ai"`, `source_mode`, `device_root`, and `export_mode`.
+`export_mode` defaults to `local_preview`. `writeback` writes into `export_target_path`, which must be a subdirectory of the selected session root; if omitted it defaults to `<device_root>/MigrateMate`. If a completed directory plan exists and `rec-rebuild-tree` is accepted, export uses the persisted flat AI/mock target paths; otherwise it falls back to the legacy rule tree. The manifest includes `app_name: "MigrateMate"`, `created_by: "local-ai"`, `source_mode`, `device_root`, `export_mode`, `directory_plan_version`, `directory_plan_source`, and `planner_provider_id`.
 
 Generated artifacts:
 
-- `data/exports/<session_id>/学习资料/`
-- `data/exports/<session_id>/比赛报名/`
-- `data/exports/<session_id>/隐私区/待确认/高风险/`
-- `data/exports/<session_id>/隐私区/待确认/个人信息/`
-- `data/exports/<session_id>/照片精选/待复核近重/`
-- `data/exports/<session_id>/待清理/旧版备份/`
+- `data/exports/<session_id>/学习资料/机器学习/`
+- `data/exports/<session_id>/比赛材料/简历/`
+- `data/exports/<session_id>/隐私与凭据/高风险待确认/`
+- `data/exports/<session_id>/照片与截图/待复核近重/`
+- `data/exports/<session_id>/旧版备份/`
 - `data/exports/<session_id>/迁移清单.md`
 - `data/exports/<session_id>/.sandisk_ai/manifest.json`
 
@@ -250,6 +365,36 @@ Expected Day 9 sample groups:
 
 ## Day 10 Search Index and Search
 
+MigrateMate has three search modes:
+
+- Pre-scan quick locate: `GET /preflight/search?root_path=...&q=...` reads only filenames, paths, extensions, sizes, and mtimes. It does not create a scan session, compute sha256, extract text, build embeddings, or call AI.
+- Post-scan content search: `GET /search?q=...&session_id=...` uses real BGE + FAISS results. It is not mock search data.
+- Post-rebuild locate: `GET /directory/locate?session_id=...&q=...` reads saved export manifest first, then cached intelligent directory plan, then legacy rule estimates. It does not call AI or incur model cost.
+
+Pre-scan quick locate response:
+
+```json
+{
+  "status": "completed",
+  "query": "简历",
+  "root_path": "/Volumes/SANDISK",
+  "scanned_file_count": 128,
+  "truncated": false,
+  "results": [
+    {
+      "path": "from_laptop/Apply/resume-final-v2.pdf",
+      "name": "resume-final-v2.pdf",
+      "extension": ".pdf",
+      "size_bytes": 20480,
+      "mtime": "2026-05-25T10:00:00+00:00",
+      "score": 0.88,
+      "reason": "文件名命中 resume",
+      "source": "preflight_metadata"
+    }
+  ]
+}
+```
+
 `POST /search/index?session_id=` builds BGE embeddings with `BAAI/bge-small-zh-v1.5`, writes a FAISS `IndexFlatIP` file, and persists searchable chunks.
 
 `GET /search/summary?session_id=` returns index status:
@@ -265,6 +410,28 @@ Expected Day 9 sample groups:
   "error_code": null,
   "error_message": null,
   "sample_chunks": []
+}
+```
+
+Post-rebuild locate response:
+
+```json
+{
+  "session_id": "scan-2026-05-25-day5-001",
+  "query": "简历",
+  "status": "completed",
+  "source": "export_manifest",
+  "results": [
+    {
+      "source_path": "from_laptop/Apply/resume-final-v2.pdf",
+      "target_path": "比赛材料/简历/resume-final-v2.pdf",
+      "status": "exported",
+      "source": "export_manifest",
+      "confidence": 1,
+      "score": 0.94,
+      "match_reason": "原路径包含完整查询；目标路径命中 简历"
+    }
+  ]
 }
 ```
 

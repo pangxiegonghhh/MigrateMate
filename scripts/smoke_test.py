@@ -1,39 +1,56 @@
 from __future__ import annotations
 
+import io
+import os
 from pathlib import Path
 import sys
 import tempfile
+import urllib.error
 
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services" / "api" / "app"))
 
 from mock_data import (
+    ai_providers,
+    ai_reviews_summary,
     analyze_duplicates,
     analyze_risks,
     analyze_versions,
     build_search_index,
     create_scan_session,
     dataset_summary,
+    deep_review_preview,
+    deep_reviews_summary,
+    directory_plan_preview,
+    directory_plan_summary,
     devices,
     duplicates_summary,
     extract_document_texts,
     export_plan,
     health,
+    directory_locate,
     performance_summary,
     persistence_summary,
     persisted_files,
+    preflight_search,
     prewarm_caches,
     recommendations,
     risks_summary,
     search_results,
     search_summary,
+    run_ai_reviews,
+    run_deep_reviews,
+    run_directory_plans,
     versions_summary,
 )
+from ai_review import _classify_provider_error, build_review_payload, redact_sensitive
 from web_server import render_index
 
 
 def main() -> None:
+    os.environ["MIGRATEMATE_AI_FORCE_MOCK"] = "1"
+    os.environ["AI_DEFAULT_PROVIDER"] = "aliyun_bailian_qwen"
     assert health()["status"] == "ok"
     session = create_scan_session()
     assert session["session_id"]
@@ -48,9 +65,77 @@ def main() -> None:
     initial_recommendations = recommendations(session["session_id"])
     assert initial_recommendations["summary"]["total"] >= 1
     assert any(item["type"] == "rebuild_tree" for item in initial_recommendations["recommendations"])
+    provider_status = ai_providers()
+    assert any(item["id"] == "zhipu_glm_flash" for item in provider_status["providers"])
+    assert any(
+        item["id"] == "deepseek_v4_pro" and item["model"] == "deepseek-v4-pro"
+        for item in provider_status["providers"]
+    )
+    quota_error = _classify_provider_error(
+        urllib.error.HTTPError(
+            "https://open.bigmodel.cn",
+            429,
+            "Too Many Requests",
+            {},
+            io.BytesIO('{"error":{"code":"1113","message":"余额不足或无可用资源包"}}'.encode()),
+        )
+    )
+    assert quota_error[0] == "quota_exhausted"
+    sensitive = "手机号 13800138000 身份证 110101199003074512 email test@example.com API_KEY=abc123456789"
+    redacted = redact_sensitive(sensitive)
+    assert "13800138000" not in redacted
+    assert "110101199003074512" not in redacted
+    assert "test@example.com" not in redacted
+    assert "abc123456789" not in redacted
+    payload = build_review_payload({**initial_recommendations["recommendations"][0], "evidence": [sensitive]})
+    assert "13800138000" not in str(payload)
+    ai_review = run_ai_reviews(session["session_id"])
+    assert ai_review["status"] == "completed"
+    assert ai_review["reviewed_count"] >= 1
+    assert ai_review["reviewed_count"] == ai_review["total_count"]
+    assert ai_review["progress_percent"] == 100
+    assert ai_review["current_item"] is None
+    assert all(item["model_review"] for item in ai_review["results"])
+    assert all(item["model_rationale"] for item in ai_review["results"])
+    cached_ai_review = run_ai_reviews(session["session_id"])
+    assert cached_ai_review["cache_hit_count"] >= len(ai_review["results"])
+    persisted_ai_review = ai_reviews_summary(session["session_id"])
+    assert persisted_ai_review["status"] == "completed"
+    selected_ai_review = run_ai_reviews(session["session_id"], "aliyun_bailian_qwen")
+    assert selected_ai_review["provider_id"] == "aliyun_bailian_qwen"
+    paid_model_blocked = run_ai_reviews(session["session_id"], "generic_openai_compatible", False)
+    assert paid_model_blocked["paid_confirmation_required"] is True
+    deepseek_blocked = run_ai_reviews(session["session_id"], "deepseek_v4_pro", False)
+    assert deepseek_blocked["paid_confirmation_required"] is True
+    deepseek_key = os.environ.pop("DEEPSEEK_API_KEY", None)
+    deepseek_unconfigured = run_ai_reviews(session["session_id"], "deepseek_v4_pro", True)
+    assert deepseek_unconfigured["status"] == "not_configured"
+    assert deepseek_unconfigured["error_code"] == "provider_not_configured"
+    if deepseek_key is not None:
+        os.environ["DEEPSEEK_API_KEY"] = deepseek_key
+    os.environ["MIGRATEMATE_AI_FORCE_FREE_EXHAUSTED"] = "1"
+    switched_ai_review = run_ai_reviews(session["session_id"])
+    assert switched_ai_review["switched_provider_notice"]
+    assert switched_ai_review["provider_id"] == "siliconflow_free_qwen"
+    os.environ.pop("MIGRATEMATE_AI_FORCE_FREE_EXHAUSTED", None)
+    os.environ["MIGRATEMATE_AI_FORCE_ALL_FREE_EXHAUSTED"] = "1"
+    paid_required = run_ai_reviews(session["session_id"])
+    assert paid_required["paid_confirmation_required"] is True
+    assert paid_required["status"] == "paid_confirmation_required"
+    assert paid_required["results"] == []
+    os.environ.pop("MIGRATEMATE_AI_FORCE_ALL_FREE_EXHAUSTED", None)
+    assert run_ai_reviews(session["session_id"])["status"] == "completed"
+    os.environ.pop("MIGRATEMATE_AI_FORCE_MOCK", None)
     dataset = dataset_summary()
     assert dataset["exists"]
     assert dataset["file_count"] >= 20
+    preflight_resume = preflight_search(dataset["dataset_root"], "简历", 5)
+    assert preflight_resume["status"] == "completed"
+    assert any("简历" in item["path"] or "resume" in item["path"].lower() for item in preflight_resume["results"])
+    preflight_pdf = preflight_search(dataset["dataset_root"], "pdf", 5)
+    assert preflight_pdf["status"] == "completed"
+    assert all("sha256" not in item for item in preflight_pdf["results"])
+    assert any(item["extension"] == ".pdf" for item in preflight_pdf["results"])
     assert dataset["manifest_count"] >= 20
     scanned_files = persisted_files(session["session_id"])
     assert len(scanned_files) >= 20
@@ -93,6 +178,14 @@ def main() -> None:
         assert path_text["status_counts"].get("extracted", 0) + path_text["status_counts"].get("cached", 0) == 2
         path_risks = analyze_risks(path_session["session_id"])
         assert path_risks["risk_file_count"] == 1
+        os.environ["MIGRATEMATE_AI_FORCE_MOCK"] = "1"
+        path_directory_plan = run_directory_plans(path_session["session_id"], "aliyun_bailian_qwen", False, True)
+        assert path_directory_plan["status"] == "completed"
+        path_located_from_plan = directory_locate(path_session["session_id"], "secret", 5)
+        assert path_located_from_plan["status"] == "completed"
+        assert path_located_from_plan["source"] == "directory_plan"
+        assert any(item["target_path"].startswith("隐私与凭据/高风险待确认/") for item in path_located_from_plan["results"])
+        os.environ.pop("MIGRATEMATE_AI_FORCE_MOCK", None)
         path_recs = recommendations(path_session["session_id"])
         writeback = export_plan(
             path_session["session_id"],
@@ -243,27 +336,195 @@ def main() -> None:
         "rebuild_tree",
     }.issubset(recommendation_types)
     assert decision_summary["recommendations"][0]["priority"] in {"critical", "high"}
+    tree_preview = deep_review_preview(
+        session["session_id"],
+        "rec-rebuild-tree",
+        "deepseek_v4_pro",
+    )
+    assert tree_preview["supported"] is True
+    assert tree_preview["total_file_count"] == session["stats"]["file_count"]
+    assert tree_preview["sampled_file_count"] <= 10
+    assert tree_preview["requested_file_count"] == "10"
+    assert tree_preview["estimated_cost_max"] >= tree_preview["estimated_cost_min"] > 0
+    assert "抽样分析" in tree_preview["coverage_notice"]
+    assert tree_preview["uncovered_file_count"] == (
+        tree_preview["total_file_count"] - tree_preview["sampled_file_count"]
+    )
+    for sampled_file in tree_preview["files"]:
+        assert len(sampled_file["segments"]) <= 3
+        assert all(len(segment) <= 400 for segment in sampled_file["segments"])
+        assert "13800138000" not in str(sampled_file["segments"])
+        assert "abc123456789" not in str(sampled_file["segments"])
+    five_file_preview = deep_review_preview(
+        session["session_id"],
+        "rec-rebuild-tree",
+        "deepseek_v4_pro",
+        5,
+    )
+    assert five_file_preview["sampled_file_count"] == 5
+    assert five_file_preview["estimated_cost_max"] <= tree_preview["estimated_cost_max"]
+    full_preview = deep_review_preview(
+        session["session_id"],
+        "rec-rebuild-tree",
+        "deepseek_v4_pro",
+        "all",
+    )
+    assert full_preview["full_coverage"] is True
+    assert full_preview["sampled_file_count"] == full_preview["total_file_count"]
+    assert full_preview["uncovered_file_count"] == 0
+    assert full_preview["batch_count"] >= 1
+    version_card = next(
+        item for item in decision_summary["recommendations"] if item["type"] == "keep_latest"
+    )
+    version_preview = deep_review_preview(
+        session["session_id"],
+        version_card["id"],
+        "aliyun_bailian_qwen",
+    )
+    assert version_preview["supported"] is True
+    assert version_preview["total_file_count"] >= 2
+    image_preview = deep_review_preview(
+        session["session_id"],
+        "rec-duplicate-near-image",
+        "aliyun_bailian_qwen",
+    )
+    assert image_preview["supported"] is False
+    assert image_preview["error_code"] == "vision_model_required"
+    unconfirmed_deep = run_deep_reviews(
+        session["session_id"],
+        "rec-rebuild-tree",
+        "aliyun_bailian_qwen",
+        False,
+        False,
+    )
+    assert unconfirmed_deep["status"] == "confirmation_required"
+    paid_deep_blocked = run_deep_reviews(
+        session["session_id"],
+        "rec-rebuild-tree",
+        "deepseek_v4_pro",
+        False,
+        True,
+    )
+    assert paid_deep_blocked["status"] == "paid_confirmation_required"
+    os.environ["MIGRATEMATE_AI_FORCE_MOCK"] = "1"
+    completed_deep = run_deep_reviews(
+        session["session_id"],
+        "rec-rebuild-tree",
+        "aliyun_bailian_qwen",
+        False,
+        True,
+        "all",
+    )
+    assert completed_deep["status"] == "completed"
+    assert completed_deep["deep_review"]
+    assert completed_deep["sampled_file_count"] == completed_deep["total_file_count"]
+    assert completed_deep["full_coverage"] is True
+    assert completed_deep["completed_batches"] == completed_deep["batch_count"]
+    assert completed_deep["prompt_tokens"] >= 0
+    cached_deep = run_deep_reviews(
+        session["session_id"],
+        "rec-rebuild-tree",
+        "aliyun_bailian_qwen",
+        False,
+        True,
+        "all",
+    )
+    assert cached_deep["cached"] is True
+    persisted_deep = deep_reviews_summary(session["session_id"], "rec-rebuild-tree")
+    assert persisted_deep["status"] == "completed"
+    assert "segments" not in persisted_deep
+    os.environ.pop("MIGRATEMATE_AI_FORCE_MOCK", None)
+    failed_deep = run_deep_reviews(
+        session["session_id"],
+        version_card["id"],
+        "siliconflow_free_qwen",
+        False,
+        True,
+    )
+    assert failed_deep["status"] == "failed"
+    assert failed_deep["error_code"] == "deep_review_failed"
+    assert ai_reviews_summary(session["session_id"])["status"] == "completed"
+    directory_preview = directory_plan_preview(session["session_id"], "aliyun_bailian_qwen")
+    assert directory_preview["status"] == "ready"
+    assert directory_preview["total_file_count"] == session["stats"]["file_count"]
+    unconfirmed_directory_plan = run_directory_plans(
+        session["session_id"],
+        "aliyun_bailian_qwen",
+        False,
+        False,
+    )
+    assert unconfirmed_directory_plan["status"] == "confirmation_required"
+    paid_directory_plan = run_directory_plans(
+        session["session_id"],
+        "deepseek_v4_pro",
+        False,
+        True,
+    )
+    assert paid_directory_plan["status"] == "paid_confirmation_required"
+    os.environ["MIGRATEMATE_AI_FORCE_MOCK"] = "1"
+    completed_directory_plan = run_directory_plans(
+        session["session_id"],
+        "aliyun_bailian_qwen",
+        False,
+        True,
+    )
+    assert completed_directory_plan["status"] == "completed"
+    assert completed_directory_plan["directory_plan_source"] == "mock"
+    assert completed_directory_plan["items"]
+    assert all(
+        not item["target_path"].startswith(("from_phone/", "from_laptop/", "mixed_duplicates/", "sensitive_samples/"))
+        for item in completed_directory_plan["items"]
+    )
+    high_risk_targets = [
+        item["target_path"]
+        for item in completed_directory_plan["items"]
+        if item["source_path"] == "from_laptop/Project/fake-env-sample.env"
+    ]
+    assert high_risk_targets and high_risk_targets[0].startswith("隐私与凭据/高风险待确认/")
+    assert directory_plan_summary(session["session_id"])["status"] == "completed"
+    located_from_plan = directory_locate(session["session_id"], "简历", 5)
+    assert located_from_plan["status"] == "completed"
+    assert located_from_plan["source"] in {"directory_plan", "export_manifest"}
+    assert any("简历" in item["target_path"] or "resume" in item["target_path"].lower() for item in located_from_plan["results"])
+    os.environ.pop("MIGRATEMATE_AI_FORCE_MOCK", None)
     accepted_ids = [item["id"] for item in decision_summary["recommendations"]]
     export = export_plan(session["session_id"], accepted_ids)
     export_root = Path(export["export_root"])
     assert export["status"] == "completed"
+    assert export["used_directory_plan"] is True
     assert export_root.exists()
     assert export["copied_file_count"] >= 20
     assert export["skipped_file_count"] >= 1
     assert (export_root / export["manifest_path"]).exists()
     assert (export_root / export["migration_list_path"]).exists()
-    assert any(item.startswith("隐私区/待确认/高风险/") for item in export["tree"])
+    assert any(item.startswith("隐私与凭据/高风险待确认/") for item in export["tree"])
+    assert not any(
+        item.startswith(("学习资料/from_laptop/", "比赛报名/from_laptop/", "照片精选/from_phone/"))
+        for item in export["tree"]
+    )
+    assert "比赛报名/" not in export["tree"]
+    assert "隐私区/待确认/高风险/" not in export["tree"]
+    assert "照片精选/待复核近重/" not in export["tree"]
     assert any(item == ".sandisk_ai/manifest.json" for item in export["tree"])
     manifest = (export_root / export["manifest_path"]).read_text(encoding="utf-8")
     assert "day13-export-manifest-v1" in manifest
+    assert "directory_plan_version" in manifest
+    assert "planner_provider_id" in manifest
+    located_from_manifest = directory_locate(session["session_id"], "简历", 5)
+    assert located_from_manifest["status"] == "completed"
+    assert located_from_manifest["source"] == "export_manifest"
+    assert any(item["status"] == "exported" for item in located_from_manifest["results"])
     empty_export = export_plan(session["session_id"], [])
     assert empty_export["status"] == "waiting_for_confirmation"
     app_html = (ROOT / "apps" / "web" / "src" / "index.html").read_text(encoding="utf-8")
     app_js = (ROOT / "apps" / "web" / "src" / "app.js").read_text(encoding="utf-8")
-    assert 'data-view-target="results"' in app_html
-    assert 'data-view-target="search"' in app_html
-    assert 'data-view-target="export"' in app_html
-    assert 'data-view-target="diagnostics"' in app_html
+    assert 'data-view="search"' in app_html
+    assert 'data-view="export"' in app_html
+    assert 'data-view="diagnostics"' in app_html
+    assert "扫描来源" in app_html
+    assert "语义搜索" in app_html
+    assert "导出确认" in app_html
+    assert "高级诊断" in app_html
     assert 'id="runAnalysis"' in app_html
     assert 'id="prewarmCache"' in app_html
     assert 'id="performanceSummary"' in app_html
@@ -271,12 +532,20 @@ def main() -> None:
     assert 'id="manualRootPath"' in app_html
     assert 'id="appStatus"' in app_html
     assert 'id="scanCtaStatus"' in app_html
+    assert 'id="reviewWithAi"' in app_html
+    assert 'id="aiProviderSelect"' in app_html
+    assert 'id="aiReviewStatus"' in app_html
+    assert 'id="deepReviewDialog"' in app_html
+    assert 'id="confirmDeepReview"' in app_html
+    assert 'id="aiProviderSummary"' in app_html
+    assert "AI 复核" in app_html
+    assert "aiReviewStatus" in app_html
     assert "__MIGRATEMATE_APP_READY" in app_html
     assert "__MIGRATEMATE_APP_JS_LOADED" in app_html
     assert "__MIGRATEMATE_BOOT_STEP" in app_html
-    assert 'src="./app.js"' in app_html
+    assert 'src="./app.js?v=' in app_html
     desktop_html = render_index(inline_app_js=True).decode("utf-8")
-    assert 'src="./app.js"' not in desktop_html
+    assert 'src="./app.js?v=' not in desktop_html
     assert "__MIGRATEMATE_DESKTOP_INLINE_APP_JS" in desktop_html
     assert "window.__MIGRATEMATE_APP_JS_LOADED = true" in desktop_html
     assert 'id="exportMode"' in app_html
@@ -288,10 +557,21 @@ def main() -> None:
     assert '|| "/api"' in app_js
     assert "__MIGRATEMATE_APP_JS_LOADED" in app_js
     assert "markBoot" in app_js
+    assert "scheduleAiReviewPolling" in app_js
+    assert "ai-progress" in app_js
+    assert "20 * 60 * 1000" in app_js
     assert "refreshPerformance" in app_js
     assert "refreshDevices" in app_js
     assert "scanDevice" in app_js
     assert "setActiveView" in app_js
+    assert "runAiReview" in app_js
+    assert "模型复核" in app_js
+    assert "本地判断" in app_js
+    assert "model_rationale" in app_js
+    assert "allow_paid" in app_js
+    assert "openDeepReview" in app_js
+    assert "refreshDeepReviewSummary" in app_js
+    assert "深度复核" in app_js
     tauri_conf = ROOT / "apps" / "desktop" / "src-tauri" / "tauri.conf.json"
     assert tauri_conf.exists()
     assert "desktop-dev" in (ROOT / "Makefile").read_text(encoding="utf-8")

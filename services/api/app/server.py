@@ -6,12 +6,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from mock_data import (
+    ai_providers,
+    ai_reviews_summary,
     analyze_risks,
     build_search_index,
     create_scan_session,
     analyze_duplicates,
     analyze_versions,
     dataset_summary,
+    deep_review_preview,
+    deep_reviews_summary,
+    directory_plan_preview,
+    directory_plan_summary,
+    directory_locate,
     devices,
     duplicates_summary,
     extract_document_texts,
@@ -20,12 +27,17 @@ from mock_data import (
     performance_summary,
     persistence_summary,
     persisted_files,
+    preflight_search,
     prewarm_caches,
     recommendations,
     risks_summary,
     scan_session,
     search_results,
     search_summary,
+    run_ai_reviews,
+    run_deep_reviews,
+    run_directory_plans,
+    test_ai_provider,
     versions_summary,
 )
 from storage import text_summary
@@ -119,9 +131,48 @@ class Handler(BaseHTTPRequestHandler):
             session_id = query.get("session_id", [None])[0]
             top_k = int(query.get("top_k", ["5"])[0])
             self._send_json(search_results(q, session_id, top_k))
+        elif parsed.path == "/preflight/search":
+            q = query.get("q", [""])[0]
+            root_path = query.get("root_path", [None])[0]
+            top_k = int(query.get("top_k", ["10"])[0])
+            self._send_json(preflight_search(root_path, q, top_k))
         elif parsed.path == "/recommendations":
             session_id = query.get("session_id", [None])[0]
             self._send_json(recommendations(session_id))
+        elif parsed.path == "/ai/providers":
+            self._send_json(ai_providers())
+        elif parsed.path == "/ai/reviews/summary":
+            session_id = query.get("session_id", [None])[0]
+            self._send_json(ai_reviews_summary(session_id))
+        elif parsed.path == "/ai/reviews/deep/preview":
+            session_id = query.get("session_id", [None])[0]
+            recommendation_id = query.get("recommendation_id", [None])[0]
+            provider_id = query.get("provider_id", [None])[0]
+            requested_file_count = query.get("requested_file_count", ["10"])[0]
+            self._send_json(
+                deep_review_preview(
+                    session_id,
+                    recommendation_id,
+                    provider_id,
+                    requested_file_count,
+                )
+            )
+        elif parsed.path == "/ai/reviews/deep/summary":
+            session_id = query.get("session_id", [None])[0]
+            recommendation_id = query.get("recommendation_id", [None])[0]
+            self._send_json(deep_reviews_summary(session_id, recommendation_id))
+        elif parsed.path == "/directory/plan/preview":
+            session_id = query.get("session_id", [None])[0]
+            provider_id = query.get("provider_id", [None])[0]
+            self._send_json(directory_plan_preview(session_id, provider_id))
+        elif parsed.path == "/directory/plan/summary":
+            session_id = query.get("session_id", [None])[0]
+            self._send_json(directory_plan_summary(session_id))
+        elif parsed.path == "/directory/locate":
+            session_id = query.get("session_id", [None])[0]
+            q = query.get("q", [""])[0]
+            top_k = int(query.get("top_k", ["10"])[0])
+            self._send_json(directory_locate(session_id, q, top_k))
         else:
             self._send_json({"error": "not_found", "path": parsed.path}, status=404)
 
@@ -172,6 +223,47 @@ class Handler(BaseHTTPRequestHandler):
                     accepted_ids,
                     body.get("export_mode") or "local_preview",
                     body.get("export_target_path"),
+                ),
+                status=201,
+            )
+        elif parsed.path == "/ai/providers/test":
+            body = self._read_json_body()
+            self._send_json(test_ai_provider(body.get("provider_id")), status=201)
+        elif parsed.path == "/ai/reviews/run":
+            body = self._read_json_body()
+            session_id = query.get("session_id", [None])[0] or body.get("session_id")
+            self._send_json(
+                run_ai_reviews(
+                    session_id,
+                    body.get("provider_id"),
+                    bool(body.get("allow_paid")),
+                ),
+                status=201,
+            )
+        elif parsed.path == "/ai/reviews/deep/run":
+            body = self._read_json_body()
+            session_id = query.get("session_id", [None])[0] or body.get("session_id")
+            recommendation_id = query.get("recommendation_id", [None])[0] or body.get("recommendation_id")
+            self._send_json(
+                run_deep_reviews(
+                    session_id,
+                    recommendation_id,
+                    body.get("provider_id"),
+                    bool(body.get("allow_paid")),
+                    bool(body.get("confirmed")),
+                    body.get("requested_file_count", 10),
+                ),
+                status=201,
+            )
+        elif parsed.path == "/directory/plan/run":
+            body = self._read_json_body()
+            session_id = query.get("session_id", [None])[0] or body.get("session_id")
+            self._send_json(
+                run_directory_plans(
+                    session_id,
+                    body.get("provider_id"),
+                    bool(body.get("allow_paid")),
+                    bool(body.get("confirmed")),
                 ),
                 status=201,
             )

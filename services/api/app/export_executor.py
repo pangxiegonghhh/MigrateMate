@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from decision_engine import build_recommendations
-from storage import duplicate_summary, get_scan_session, list_files, version_summary
+from storage import directory_plan_summary, duplicate_summary, get_scan_session, list_files, version_summary
 
 
 EXPORTS_ROOT = Path(__file__).resolve().parents[3] / "data" / "exports"
@@ -69,6 +69,55 @@ def _copy_file(source_root: Path, export_root: Path, item: dict, relative_target
         "size_bytes": item["size_bytes"],
         "risk_level": item["risk_level"],
     }
+
+
+def _flat_target(category: str, item: dict, used_targets: set[str]) -> str:
+    raw_name = PurePosixPath(item["name"])
+    stem = "".join(char if char not in '\\/:*?"<>|' else " " for char in raw_name.stem).strip() or "未命名"
+    suffix = raw_name.suffix.lower()
+    base = PurePosixPath(category) / f"{stem}{suffix}"
+    target = base
+    index = 2
+    while target.as_posix() in used_targets:
+        target = PurePosixPath(category) / f"{stem} ({index}){suffix}"
+        index += 1
+    used_targets.add(target.as_posix())
+    return target.as_posix()
+
+
+def _safe_planned_targets(session_id: str, accepted: set[str], files: list[dict]) -> tuple[dict[str, str], dict]:
+    if "rec-rebuild-tree" not in accepted:
+        return {}, {}
+    plan = directory_plan_summary(session_id)
+    if plan.get("status") != "completed":
+        return {}, {}
+    valid_paths = {item["path"] for item in files}
+    mapped = {}
+    used_targets: set[str] = set()
+    blocked_roots = {"from_phone", "from_laptop", "mixed_duplicates", "sensitive_samples"}
+    by_path = {item["path"]: item for item in files}
+    for item in plan.get("items", []):
+        source_path = item.get("source_path")
+        file_item = by_path.get(source_path)
+        if source_path not in valid_paths or not file_item:
+            continue
+        target = PurePosixPath(str(item.get("target_path") or ""))
+        parts = [part for part in target.parts if part not in {"", ".", ".."}]
+        if target.is_absolute() or not parts or parts[0] in blocked_roots:
+            continue
+        if file_item["risk_level"] == "high" and parts[:2] != ["隐私与凭据", "高风险待确认"]:
+            target_path = _flat_target("隐私与凭据/高风险待确认", file_item, used_targets)
+        elif file_item["risk_level"] == "medium" and parts[:2] != ["隐私与凭据", "个人信息待确认"]:
+            target_path = _flat_target("隐私与凭据/个人信息待确认", file_item, used_targets)
+        else:
+            target_path = PurePosixPath(*parts).as_posix()
+            if target_path in used_targets:
+                category = PurePosixPath(*parts[:-1]).as_posix() if len(parts) > 1 else "待确认/未分类"
+                target_path = _flat_target(category, file_item, used_targets)
+            else:
+                used_targets.add(target_path)
+        mapped[source_path] = target_path
+    return mapped, plan
 
 
 def _accepted_ids(session_id: str, accepted_recommendation_ids: list[str] | None) -> set[str]:
@@ -197,45 +246,41 @@ def execute_export(
     )
     if export_root.exists():
         shutil.rmtree(export_root)
-    for folder in [
-        "学习资料",
-        "比赛报名",
-        "隐私区/待确认/高风险",
-        "隐私区/待确认/个人信息",
-        "照片精选/待复核近重",
-        "项目资料",
-        "其他资料",
-        "待清理/旧版备份",
-        ".sandisk_ai",
-    ]:
-        (export_root / folder).mkdir(parents=True, exist_ok=True)
+    export_root.mkdir(parents=True, exist_ok=True)
 
     duplicate_skip_paths, skipped_items = _duplicate_skip_paths(session["session_id"], accepted)
     old_version_paths, _recommended_by_path = _version_actions(session["session_id"], accepted)
     near_review_paths = _near_review_paths(session["session_id"], accepted)
+    session_files = list_files(session["session_id"])
+    planned_targets, directory_plan = _safe_planned_targets(session["session_id"], accepted, session_files)
+    used_fallback_targets = set(planned_targets.values())
     items = []
 
-    for item in list_files(session["session_id"]):
+    for item in session_files:
         source_path = item["path"]
         if source_path in duplicate_skip_paths:
             continue
         if source_path in old_version_paths:
-            target = PurePosixPath("待清理/旧版备份") / source_path
-            copied = _copy_file(source_root, export_root, item, target.as_posix())
+            target_path = _flat_target("旧版备份", item, used_fallback_targets) if planned_targets else (PurePosixPath("待清理/旧版备份") / source_path).as_posix()
+            copied = _copy_file(source_root, export_root, item, target_path)
             copied["action"] = "copy_old_version_to_backup"
             items.append(copied)
             continue
         if source_path in near_review_paths:
-            target = PurePosixPath("照片精选/待复核近重") / source_path
-            copied = _copy_file(source_root, export_root, item, target.as_posix())
+            target_path = _flat_target("照片与截图/待复核近重", item, used_fallback_targets) if planned_targets else (PurePosixPath("照片精选/待复核近重") / source_path).as_posix()
+            copied = _copy_file(source_root, export_root, item, target_path)
             copied["action"] = "copy_near_duplicate_for_review"
             items.append(copied)
             continue
 
-        category = _target_category(item)
-        target = PurePosixPath(category) / source_path
-        copied = _copy_file(source_root, export_root, item, target.as_posix())
-        copied["action"] = "copy_to_rebuilt_tree"
+        if source_path in planned_targets:
+            copied = _copy_file(source_root, export_root, item, planned_targets[source_path])
+            copied["action"] = "copy_to_ai_directory_plan"
+        else:
+            category = _target_category(item)
+            target = PurePosixPath(category) / source_path
+            copied = _copy_file(source_root, export_root, item, target.as_posix())
+            copied["action"] = "copy_to_rebuilt_tree"
         items.append(copied)
 
     manifest = {
@@ -248,6 +293,9 @@ def execute_export(
         "device_root": session["dataset_root"] if session.get("source_mode") in {"device", "path"} else None,
         "source_mode": session.get("source_mode", "demo"),
         "export_mode": export_mode,
+        "directory_plan_version": directory_plan.get("planner_version") if directory_plan else None,
+        "directory_plan_source": directory_plan.get("directory_plan_source") if directory_plan else "fallback_rules",
+        "planner_provider_id": directory_plan.get("provider_id") if directory_plan else None,
         "accepted_recommendation_ids": sorted(accepted),
         "copied_file_count": len(items),
         "skipped_file_count": len(skipped_items),
@@ -270,6 +318,8 @@ def execute_export(
         "copied_file_count": len(items),
         "skipped_file_count": len(skipped_items),
         "accepted_recommendation_ids": sorted(accepted),
+        "used_directory_plan": bool(planned_targets),
+        "directory_plan_source": directory_plan.get("directory_plan_source") if directory_plan else "fallback_rules",
         "tree": tree,
         "sample_items": items[:8],
         "skipped_items": skipped_items[:8],

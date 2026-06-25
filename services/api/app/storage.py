@@ -274,6 +274,115 @@ def init_db(conn: sqlite3.Connection) -> None:
 
         CREATE INDEX IF NOT EXISTS idx_risk_findings_session_level
           ON risk_findings(session_id, risk_level);
+
+        CREATE TABLE IF NOT EXISTS ai_review_runs (
+          session_id TEXT PRIMARY KEY,
+          status TEXT NOT NULL,
+          provider_id TEXT NOT NULL,
+          model_name TEXT NOT NULL,
+          quota_status TEXT NOT NULL,
+          switched_provider_notice TEXT,
+          paid_confirmation_required INTEGER NOT NULL DEFAULT 0,
+          cache_hit_count INTEGER NOT NULL DEFAULT 0,
+          reviewed_count INTEGER NOT NULL DEFAULT 0,
+          total_count INTEGER NOT NULL DEFAULT 0,
+          current_item TEXT,
+          error_code TEXT,
+          error_message TEXT,
+          started_at TEXT,
+          updated_at TEXT,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (session_id) REFERENCES scan_sessions(session_id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS ai_review_results (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          session_id TEXT NOT NULL,
+          recommendation_id TEXT NOT NULL,
+          local_judgment TEXT NOT NULL,
+          model_review TEXT NOT NULL,
+          model_rationale TEXT NOT NULL DEFAULT '',
+          model_action TEXT NOT NULL,
+          confidence REAL NOT NULL,
+          provider_id TEXT NOT NULL,
+          model_name TEXT NOT NULL,
+          cache_key TEXT NOT NULL,
+          cached INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          UNIQUE(session_id, recommendation_id),
+          FOREIGN KEY (session_id) REFERENCES scan_sessions(session_id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_ai_review_results_session
+          ON ai_review_results(session_id);
+
+        CREATE TABLE IF NOT EXISTS ai_deep_reviews (
+          session_id TEXT NOT NULL,
+          recommendation_id TEXT NOT NULL,
+          status TEXT NOT NULL,
+          stage TEXT NOT NULL,
+          provider_id TEXT NOT NULL,
+          model_name TEXT NOT NULL,
+          total_file_count INTEGER NOT NULL DEFAULT 0,
+          sampled_file_count INTEGER NOT NULL DEFAULT 0,
+          requested_file_count TEXT NOT NULL DEFAULT '10',
+          full_coverage INTEGER NOT NULL DEFAULT 0,
+          segment_count INTEGER NOT NULL DEFAULT 0,
+          estimated_chars INTEGER NOT NULL DEFAULT 0,
+          batch_count INTEGER NOT NULL DEFAULT 1,
+          completed_batches INTEGER NOT NULL DEFAULT 0,
+          estimated_cost_min REAL NOT NULL DEFAULT 0,
+          estimated_cost_max REAL NOT NULL DEFAULT 0,
+          prompt_tokens INTEGER NOT NULL DEFAULT 0,
+          completion_tokens INTEGER NOT NULL DEFAULT 0,
+          actual_cost REAL NOT NULL DEFAULT 0,
+          deep_review TEXT,
+          deep_rationale TEXT,
+          deep_action TEXT,
+          confidence REAL,
+          coverage_notice TEXT,
+          cache_key TEXT NOT NULL DEFAULT '',
+          cached INTEGER NOT NULL DEFAULT 0,
+          error_code TEXT,
+          error_message TEXT,
+          started_at TEXT,
+          updated_at TEXT NOT NULL,
+          completed_at TEXT,
+          PRIMARY KEY (session_id, recommendation_id),
+          FOREIGN KEY (session_id) REFERENCES scan_sessions(session_id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_ai_deep_reviews_session
+          ON ai_deep_reviews(session_id);
+
+        CREATE TABLE IF NOT EXISTS directory_plan_runs (
+          session_id TEXT PRIMARY KEY,
+          status TEXT NOT NULL,
+          stage TEXT NOT NULL,
+          provider_id TEXT NOT NULL,
+          model_name TEXT NOT NULL,
+          planner_version TEXT NOT NULL,
+          directory_plan_source TEXT NOT NULL,
+          total_file_count INTEGER NOT NULL DEFAULT 0,
+          planned_file_count INTEGER NOT NULL DEFAULT 0,
+          unmapped_file_count INTEGER NOT NULL DEFAULT 0,
+          estimated_cost_min REAL NOT NULL DEFAULT 0,
+          estimated_cost_max REAL NOT NULL DEFAULT 0,
+          prompt_tokens INTEGER NOT NULL DEFAULT 0,
+          completion_tokens INTEGER NOT NULL DEFAULT 0,
+          actual_cost REAL NOT NULL DEFAULT 0,
+          tree_json TEXT NOT NULL DEFAULT '[]',
+          items_json TEXT NOT NULL DEFAULT '[]',
+          unmapped_items_json TEXT NOT NULL DEFAULT '[]',
+          rationale TEXT,
+          cache_key TEXT NOT NULL DEFAULT '',
+          error_code TEXT,
+          error_message TEXT,
+          started_at TEXT,
+          updated_at TEXT NOT NULL,
+          completed_at TEXT,
+          FOREIGN KEY (session_id) REFERENCES scan_sessions(session_id) ON DELETE CASCADE
+        );
         """
     )
     _ensure_column(conn, "scan_sessions", "elapsed_ms", "REAL NOT NULL DEFAULT 0")
@@ -285,6 +394,29 @@ def init_db(conn: sqlite3.Connection) -> None:
     _ensure_column(conn, "scan_sessions", "removed_files", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "scan_sessions", "scan_error_count", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "file_items", "scan_status", "TEXT NOT NULL DEFAULT 'new'")
+    _ensure_column(conn, "ai_review_results", "model_rationale", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "ai_review_runs", "total_count", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "ai_review_runs", "current_item", "TEXT")
+    _ensure_column(conn, "ai_review_runs", "started_at", "TEXT")
+    _ensure_column(conn, "ai_review_runs", "updated_at", "TEXT")
+    _ensure_column(conn, "ai_deep_reviews", "requested_file_count", "TEXT NOT NULL DEFAULT '10'")
+    _ensure_column(conn, "ai_deep_reviews", "full_coverage", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "ai_deep_reviews", "batch_count", "INTEGER NOT NULL DEFAULT 1")
+    _ensure_column(conn, "ai_deep_reviews", "completed_batches", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "ai_deep_reviews", "estimated_cost_min", "REAL NOT NULL DEFAULT 0")
+    _ensure_column(conn, "ai_deep_reviews", "estimated_cost_max", "REAL NOT NULL DEFAULT 0")
+    _ensure_column(conn, "ai_deep_reviews", "prompt_tokens", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "ai_deep_reviews", "completion_tokens", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "ai_deep_reviews", "actual_cost", "REAL NOT NULL DEFAULT 0")
+    _ensure_column(conn, "directory_plan_runs", "planner_version", "TEXT NOT NULL DEFAULT 'directory-plan-v1'")
+    _ensure_column(conn, "directory_plan_runs", "directory_plan_source", "TEXT NOT NULL DEFAULT 'unknown'")
+    _ensure_column(conn, "directory_plan_runs", "unmapped_file_count", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "directory_plan_runs", "estimated_cost_min", "REAL NOT NULL DEFAULT 0")
+    _ensure_column(conn, "directory_plan_runs", "estimated_cost_max", "REAL NOT NULL DEFAULT 0")
+    _ensure_column(conn, "directory_plan_runs", "prompt_tokens", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "directory_plan_runs", "completion_tokens", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "directory_plan_runs", "actual_cost", "REAL NOT NULL DEFAULT 0")
+    _ensure_column(conn, "directory_plan_runs", "cache_key", "TEXT NOT NULL DEFAULT ''")
     conn.commit()
 
 
@@ -366,6 +498,10 @@ def save_scan(session: dict, items: list[dict], errors: list[dict] | None = None
         conn.execute("DELETE FROM search_index_runs WHERE session_id = ?", (session["session_id"],))
         conn.execute("DELETE FROM risk_findings WHERE session_id = ?", (session["session_id"],))
         conn.execute("DELETE FROM risk_analysis_runs WHERE session_id = ?", (session["session_id"],))
+        conn.execute("DELETE FROM ai_review_results WHERE session_id = ?", (session["session_id"],))
+        conn.execute("DELETE FROM ai_review_runs WHERE session_id = ?", (session["session_id"],))
+        conn.execute("DELETE FROM ai_deep_reviews WHERE session_id = ?", (session["session_id"],))
+        conn.execute("DELETE FROM directory_plan_runs WHERE session_id = ?", (session["session_id"],))
         conn.executemany(
             """
             INSERT INTO file_items (
@@ -1404,3 +1540,361 @@ def performance_summary(session_id: str | None = None) -> dict:
         },
         "search_index": search_summary(session["session_id"]),
     }
+
+
+def save_ai_review(session_id: str, run: dict, results: list[dict]) -> dict:
+    created_at = now_iso()
+    with connect() as conn:
+        conn.execute("DELETE FROM ai_review_results WHERE session_id = ?", (session_id,))
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO ai_review_runs (
+              session_id, status, provider_id, model_name, quota_status,
+              switched_provider_notice, paid_confirmation_required, cache_hit_count,
+              reviewed_count, total_count, current_item, error_code, error_message,
+              started_at, updated_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                session_id,
+                run["status"],
+                run.get("provider_id") or "",
+                run.get("model_name") or "",
+                run.get("quota_status") or "unknown",
+                run.get("switched_provider_notice"),
+                1 if run.get("paid_confirmation_required") else 0,
+                int(run.get("cache_hit_count") or 0),
+                int(run.get("reviewed_count", len(results))),
+                int(run.get("total_count", len(results))),
+                run.get("current_item"),
+                run.get("error_code"),
+                run.get("error_message"),
+                run.get("started_at") or created_at,
+                created_at,
+                created_at,
+            ),
+        )
+        for item in results:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO ai_review_results (
+                  session_id, recommendation_id, local_judgment, model_review,
+                  model_rationale, model_action, confidence, provider_id, model_name, cache_key,
+                  cached, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    session_id,
+                    item["recommendation_id"],
+                    item["local_judgment"],
+                    item["model_review"],
+                    item.get("model_rationale") or "",
+                    item["model_action"],
+                    float(item.get("confidence", 0)),
+                    item.get("provider_id") or run.get("provider_id") or "",
+                    item.get("model_name") or run.get("model_name") or "",
+                    item["cache_key"],
+                    1 if item.get("cached") else 0,
+                    created_at,
+                ),
+            )
+        conn.commit()
+    return ai_review_summary(session_id)
+
+
+def ai_review_summary(session_id: str | None = None) -> dict:
+    session = get_scan_session(session_id)
+    if not session:
+        return {
+            "session_id": None,
+            "status": "not_started",
+            "results": [],
+            "providers": {},
+            "paid_confirmation_required": False,
+        }
+
+    with connect() as conn:
+        run_row = conn.execute(
+            """
+            SELECT *
+            FROM ai_review_runs
+            WHERE session_id = ?
+            """,
+            (session["session_id"],),
+        ).fetchone()
+        result_rows = conn.execute(
+            """
+            SELECT recommendation_id, local_judgment, model_review, model_rationale, model_action,
+                   confidence, provider_id, model_name, cache_key, cached, created_at
+            FROM ai_review_results
+            WHERE session_id = ?
+            ORDER BY id
+            """,
+            (session["session_id"],),
+        ).fetchall()
+
+    results = [dict(row) for row in result_rows]
+    if not run_row:
+        return {
+            "session_id": session["session_id"],
+            "status": "not_started",
+            "results": results,
+            "providers": {},
+            "paid_confirmation_required": False,
+        }
+    return {
+        "session_id": session["session_id"],
+        "status": run_row["status"],
+        "provider_id": run_row["provider_id"],
+        "model_name": run_row["model_name"],
+        "quota_status": run_row["quota_status"],
+        "switched_provider_notice": run_row["switched_provider_notice"],
+        "paid_confirmation_required": bool(run_row["paid_confirmation_required"]),
+        "cache_hit_count": run_row["cache_hit_count"],
+        "reviewed_count": run_row["reviewed_count"],
+        "total_count": run_row["total_count"],
+        "current_item": run_row["current_item"],
+        "progress_percent": (
+            round(run_row["reviewed_count"] / run_row["total_count"] * 100)
+            if run_row["total_count"]
+            else 0
+        ),
+        "error_code": run_row["error_code"],
+        "error_message": run_row["error_message"],
+        "started_at": run_row["started_at"],
+        "updated_at": run_row["updated_at"],
+        "created_at": run_row["created_at"],
+        "results": results,
+    }
+
+
+def save_ai_deep_review(session_id: str, recommendation_id: str, payload: dict) -> dict:
+    timestamp = now_iso()
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO ai_deep_reviews (
+              session_id, recommendation_id, status, stage, provider_id, model_name,
+              total_file_count, sampled_file_count, requested_file_count, full_coverage,
+              segment_count, estimated_chars, batch_count, completed_batches,
+              estimated_cost_min, estimated_cost_max, prompt_tokens, completion_tokens, actual_cost,
+              deep_review, deep_rationale, deep_action, confidence, coverage_notice,
+              cache_key, cached, error_code, error_message, started_at, updated_at, completed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(session_id, recommendation_id) DO UPDATE SET
+              status = excluded.status,
+              stage = excluded.stage,
+              provider_id = excluded.provider_id,
+              model_name = excluded.model_name,
+              total_file_count = excluded.total_file_count,
+              sampled_file_count = excluded.sampled_file_count,
+              requested_file_count = excluded.requested_file_count,
+              full_coverage = excluded.full_coverage,
+              segment_count = excluded.segment_count,
+              estimated_chars = excluded.estimated_chars,
+              batch_count = excluded.batch_count,
+              completed_batches = excluded.completed_batches,
+              estimated_cost_min = excluded.estimated_cost_min,
+              estimated_cost_max = excluded.estimated_cost_max,
+              prompt_tokens = excluded.prompt_tokens,
+              completion_tokens = excluded.completion_tokens,
+              actual_cost = excluded.actual_cost,
+              deep_review = excluded.deep_review,
+              deep_rationale = excluded.deep_rationale,
+              deep_action = excluded.deep_action,
+              confidence = excluded.confidence,
+              coverage_notice = excluded.coverage_notice,
+              cache_key = excluded.cache_key,
+              cached = excluded.cached,
+              error_code = excluded.error_code,
+              error_message = excluded.error_message,
+              started_at = COALESCE(ai_deep_reviews.started_at, excluded.started_at),
+              updated_at = excluded.updated_at,
+              completed_at = excluded.completed_at
+            """,
+            (
+                session_id,
+                recommendation_id,
+                payload.get("status") or "not_started",
+                payload.get("stage") or "idle",
+                payload.get("provider_id") or "",
+                payload.get("model_name") or "",
+                int(payload.get("total_file_count") or 0),
+                int(payload.get("sampled_file_count") or 0),
+                str(payload.get("requested_file_count") or "10"),
+                1 if payload.get("full_coverage") else 0,
+                int(payload.get("segment_count") or 0),
+                int(payload.get("estimated_chars") or 0),
+                int(payload.get("batch_count") or 1),
+                int(payload.get("completed_batches") or 0),
+                float(payload.get("estimated_cost_min") or 0),
+                float(payload.get("estimated_cost_max") or 0),
+                int(payload.get("prompt_tokens") or 0),
+                int(payload.get("completion_tokens") or 0),
+                float(payload.get("actual_cost") or 0),
+                payload.get("deep_review"),
+                payload.get("deep_rationale"),
+                payload.get("deep_action"),
+                payload.get("confidence"),
+                payload.get("coverage_notice"),
+                payload.get("cache_key") or "",
+                1 if payload.get("cached") else 0,
+                payload.get("error_code"),
+                payload.get("error_message"),
+                payload.get("started_at") or timestamp,
+                timestamp,
+                timestamp if payload.get("status") in {"completed", "failed"} else None,
+            ),
+        )
+        conn.commit()
+    return ai_deep_review_summary(session_id, recommendation_id)
+
+
+def ai_deep_review_summary(session_id: str | None = None, recommendation_id: str | None = None) -> dict:
+    session = get_scan_session(session_id)
+    if not session:
+        return {
+            "session_id": None,
+            "recommendation_id": recommendation_id,
+            "status": "not_started",
+        }
+    with connect() as conn:
+        if recommendation_id:
+            row = conn.execute(
+                """
+                SELECT * FROM ai_deep_reviews
+                WHERE session_id = ? AND recommendation_id = ?
+                """,
+                (session["session_id"], recommendation_id),
+            ).fetchone()
+            if not row:
+                return {
+                    "session_id": session["session_id"],
+                    "recommendation_id": recommendation_id,
+                    "status": "not_started",
+                }
+            result = dict(row)
+            result["cached"] = bool(result["cached"])
+            result["full_coverage"] = bool(result["full_coverage"])
+            return result
+        rows = conn.execute(
+            """
+            SELECT * FROM ai_deep_reviews
+            WHERE session_id = ?
+            ORDER BY updated_at DESC
+            """,
+            (session["session_id"],),
+        ).fetchall()
+    results = [dict(row) for row in rows]
+    for item in results:
+        item["cached"] = bool(item["cached"])
+        item["full_coverage"] = bool(item["full_coverage"])
+    return {
+        "session_id": session["session_id"],
+        "status": "completed" if results else "not_started",
+        "results": results,
+    }
+
+
+def save_directory_plan(session_id: str, payload: dict) -> dict:
+    timestamp = now_iso()
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO directory_plan_runs (
+              session_id, status, stage, provider_id, model_name, planner_version,
+              directory_plan_source, total_file_count, planned_file_count, unmapped_file_count,
+              estimated_cost_min, estimated_cost_max, prompt_tokens, completion_tokens, actual_cost,
+              tree_json, items_json, unmapped_items_json, rationale, cache_key,
+              error_code, error_message, started_at, updated_at, completed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(session_id) DO UPDATE SET
+              status = excluded.status,
+              stage = excluded.stage,
+              provider_id = excluded.provider_id,
+              model_name = excluded.model_name,
+              planner_version = excluded.planner_version,
+              directory_plan_source = excluded.directory_plan_source,
+              total_file_count = excluded.total_file_count,
+              planned_file_count = excluded.planned_file_count,
+              unmapped_file_count = excluded.unmapped_file_count,
+              estimated_cost_min = excluded.estimated_cost_min,
+              estimated_cost_max = excluded.estimated_cost_max,
+              prompt_tokens = excluded.prompt_tokens,
+              completion_tokens = excluded.completion_tokens,
+              actual_cost = excluded.actual_cost,
+              tree_json = excluded.tree_json,
+              items_json = excluded.items_json,
+              unmapped_items_json = excluded.unmapped_items_json,
+              rationale = excluded.rationale,
+              cache_key = excluded.cache_key,
+              error_code = excluded.error_code,
+              error_message = excluded.error_message,
+              started_at = COALESCE(directory_plan_runs.started_at, excluded.started_at),
+              updated_at = excluded.updated_at,
+              completed_at = excluded.completed_at
+            """,
+            (
+                session_id,
+                payload.get("status") or "not_started",
+                payload.get("stage") or "idle",
+                payload.get("provider_id") or "",
+                payload.get("model_name") or "",
+                payload.get("planner_version") or "directory-plan-v1",
+                payload.get("directory_plan_source") or "unknown",
+                int(payload.get("total_file_count") or 0),
+                int(payload.get("planned_file_count") or len(payload.get("items", []))),
+                int(payload.get("unmapped_file_count") or len(payload.get("unmapped_items", []))),
+                float(payload.get("estimated_cost_min") or 0),
+                float(payload.get("estimated_cost_max") or 0),
+                int(payload.get("prompt_tokens") or 0),
+                int(payload.get("completion_tokens") or 0),
+                float(payload.get("actual_cost") or 0),
+                json.dumps(payload.get("tree", []), ensure_ascii=False),
+                json.dumps(payload.get("items", []), ensure_ascii=False),
+                json.dumps(payload.get("unmapped_items", []), ensure_ascii=False),
+                payload.get("rationale"),
+                payload.get("cache_key") or "",
+                payload.get("error_code"),
+                payload.get("error_message"),
+                payload.get("started_at") or timestamp,
+                timestamp,
+                timestamp if payload.get("status") in {"completed", "failed"} else None,
+            ),
+        )
+        conn.commit()
+    return directory_plan_summary(session_id)
+
+
+def directory_plan_summary(session_id: str | None = None) -> dict:
+    session = get_scan_session(session_id)
+    if not session:
+        return {
+            "session_id": None,
+            "status": "not_started",
+            "tree": [],
+            "items": [],
+            "unmapped_items": [],
+        }
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT *
+            FROM directory_plan_runs
+            WHERE session_id = ?
+            """,
+            (session["session_id"],),
+        ).fetchone()
+    if not row:
+        return {
+            "session_id": session["session_id"],
+            "status": "not_started",
+            "tree": [],
+            "items": [],
+            "unmapped_items": [],
+        }
+    result = dict(row)
+    result["tree"] = json.loads(result.pop("tree_json") or "[]")
+    result["items"] = json.loads(result.pop("items_json") or "[]")
+    result["unmapped_items"] = json.loads(result.pop("unmapped_items_json") or "[]")
+    return result

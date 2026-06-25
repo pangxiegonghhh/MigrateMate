@@ -3,21 +3,39 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>MigrateMate Day 17</title>
+    <title>MigrateMate 迁移智囊盘</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <main class="shell">
-      <section class="hero">
-        <div>
-          <p class="eyebrow">SanDisk AI+移动存储</p>
-          <h1>迁移智囊盘</h1>
-          <p class="lead">插盘后先判断文件该带走、该清理、该隔离，还是该重组目录。</p>
-        </div>
-        <div class="hero-actions">
-          <button id="startScan">开始真实扫描</button>
-          <div id="scanCtaStatus" class="cta-status" aria-live="polite">等待扫描</div>
-        </div>
+      <section class="top-grid">
+        <section class="hero">
+          <div>
+            <p class="eyebrow">SanDisk AI+移动存储</p>
+            <h1>迁移智囊盘</h1>
+            <p class="lead">插入移动盘后，本地分析待迁移目录，给出清理、版本、风险和重构建议。</p>
+          </div>
+          <div class="hero-actions">
+            <button id="startScan">开始真实扫描</button>
+            <div id="scanCtaStatus" class="cta-status" aria-live="polite">等待扫描</div>
+          </div>
+        </section>
+
+        <section class="device-panel">
+          <div class="panel-head compact-head">
+            <div>
+              <span class="section-label">设备信息</span>
+              <h2>扫描来源</h2>
+            </div>
+            <button id="refreshDevices" type="button">刷新设备</button>
+          </div>
+          <div id="deviceStatus" class="status-strip" hidden></div>
+          <div id="deviceSummary" class="device-grid"></div>
+          <div class="button-group source-controls">
+            <input id="manualRootPath" placeholder="/Volumes/SANDISK 或 D:\\MigrateSource" />
+            <button id="scanManualPath" type="button">输入路径扫描</button>
+          </div>
+        </section>
       </section>
 
       <section id="appStatus" class="status-strip global-status" aria-live="polite">
@@ -34,74 +52,112 @@
         <div id="workflow" class="workflow"></div>
       </section>
 
-      <nav class="view-tabs" aria-label="主要视图">
-        <button class="tab active" data-view-target="results" type="button">结果</button>
-        <button class="tab" data-view-target="search" type="button">搜索</button>
-        <button class="tab" data-view-target="export" type="button">导出</button>
-        <button class="tab" data-view-target="diagnostics" type="button">诊断</button>
-      </nav>
-
-      <section class="view-panel active" data-view="results">
-        <section class="panel">
-          <div class="panel-head">
-            <h2>Day 5 SQLite 持久化</h2>
-            <button id="refreshStorage">刷新存储状态</button>
-          </div>
-          <div id="storageSummary" class="storage-grid"></div>
-        </section>
-
-        <section class="panel">
-          <div class="panel-head">
-            <h2>Day 6 文本抽取</h2>
-            <button id="extractText">抽取/命中缓存</button>
-          </div>
-          <div id="textSummary" class="text-grid"></div>
-        </section>
-
-        <section class="panel">
-          <div class="panel-head">
-            <h2>Day 8 重复/近重检测</h2>
-            <button id="analyzeDuplicates">分析重复项</button>
-          </div>
-          <div id="duplicateSummary" class="duplicate-grid"></div>
-        </section>
-
-        <section class="panel">
-          <div class="panel-head">
-            <h2>Day 9 版本冲突识别</h2>
-            <button id="analyzeVersions">分析版本冲突</button>
-          </div>
-          <div id="versionSummary" class="version-grid"></div>
-        </section>
-
-        <section class="panel">
-          <div class="panel-head">
-            <h2>Day 11 风险检测</h2>
-            <button id="analyzeRisks">分析风险文件</button>
-          </div>
-          <div id="riskSummary" class="risk-grid"></div>
-        </section>
-      </section>
-
-      <section class="view-panel" data-view="search" hidden>
+      <section class="view-panel recommendations-panel" data-view="export">
         <div class="panel-head">
-          <h2>Day 10 向量检索索引</h2>
-          <div class="search">
-            <input id="query" value="找最新版简历" />
-            <button id="search">搜索</button>
-            <button id="buildSearchIndex">构建检索索引</button>
+          <div>
+            <h2>迁移建议</h2>
+            <p>只展示用户需要确认的事项，采纳后即可生成整理结果。</p>
+          </div>
+          <div class="button-group">
+            <select id="aiProviderSelect" aria-label="AI 复核模型">
+              <option value="">正在加载模型列表</option>
+            </select>
+            <button id="reviewWithAi" type="button">AI 复核</button>
+            <button id="acceptAllRecommendations" type="button">全部采纳</button>
           </div>
         </div>
-        <div id="searchIndexSummary" class="search-index-grid"></div>
-        <div id="searchStatus" class="status-strip" hidden></div>
-        <div id="searchResults" class="list"></div>
+        <div id="aiReviewStatus" class="status-strip ai-status" hidden></div>
+        <div id="recommendations" class="cards recommendation-cards"></div>
       </section>
 
-      <section class="view-panel" data-view="export" hidden>
+      <dialog id="deepReviewDialog" class="deep-review-dialog">
+        <div class="dialog-head">
+          <div>
+            <span class="section-label">单卡深度复核</span>
+            <h2 id="deepReviewTitle">准备深度复核</h2>
+          </div>
+          <button id="closeDeepReview" class="icon-button" type="button" aria-label="关闭">×</button>
+        </div>
+        <div id="deepReviewStatus" class="status-strip" hidden></div>
+        <label class="deep-sample-control">
+          <span>复核文件范围</span>
+          <select id="deepReviewSampleCount">
+            <option value="5">5 个文件</option>
+            <option value="10" selected>10 个文件（推荐）</option>
+            <option value="20">20 个文件</option>
+            <option value="50">50 个文件</option>
+            <option value="all">全部关联文件（分批执行）</option>
+          </select>
+        </label>
+        <div id="deepReviewPreview"></div>
+        <div class="dialog-actions">
+          <button id="cancelDeepReview" class="secondary-button" type="button">取消</button>
+          <button id="confirmDeepReview" type="button">确认并开始深度复核</button>
+        </div>
+      </dialog>
+
+      <dialog id="directoryPlanDialog" class="deep-review-dialog">
+        <div class="dialog-head">
+          <div>
+            <span class="section-label">智能目录规划</span>
+            <h2>生成 AI 目录规划</h2>
+          </div>
+          <button id="closeDirectoryPlan" class="icon-button" type="button" aria-label="关闭">×</button>
+        </div>
+        <div id="directoryPlanStatus" class="status-strip" hidden></div>
+        <div id="directoryPlanPreview"></div>
+        <div class="dialog-actions">
+          <button id="cancelDirectoryPlan" class="secondary-button" type="button">取消</button>
+          <button id="confirmDirectoryPlan" type="button">确认并生成智能目录</button>
+        </div>
+      </dialog>
+
+      <section class="view-panel search-panel" data-view="search">
         <div class="panel-head">
-          <h2>Day 12 迁移建议卡</h2>
+          <div>
+            <h2>搜索</h2>
+            <p>按阶段查找文件：扫描前找位置，重构后查去向。</p>
+          </div>
+        </div>
+        <article class="search-block">
+          <h3>扫描前找文件</h3>
+          <p>只看文件名、路径、扩展名、大小和修改时间；不抽正文、不建索引、不调用 AI。</p>
+          <div class="search">
+            <input id="preflightRootPath" placeholder="/Volumes/SANDISK 或本地目录" />
+            <input id="preflightQuery" value="简历" />
+            <button id="preflightSearch" type="button">快速定位</button>
+          </div>
+          <div id="preflightResults" class="list search-results"></div>
+        </article>
+        <article class="search-block" hidden>
+          <h3>扫描后内容语义搜索</h3>
+          <p>使用 BGE + FAISS 本地向量索引搜索文本内容，不是 mock。</p>
+          <div class="search">
+            <input id="query" value="找最新版简历" />
+            <button id="search">搜索内容</button>
+            <button id="buildSearchIndex">构建索引</button>
+          </div>
+          <div id="searchResults" class="list search-results"></div>
+        </article>
+        <article class="search-block">
+          <h3>重构后查去向</h3>
+          <p>读取已导出 manifest 或已缓存智能目录规划，不再次调用模型。</p>
+          <div class="search">
+            <input id="locateQuery" value="简历" />
+            <button id="locateTarget" type="button">查询整理后位置</button>
+          </div>
+          <div id="locateResults" class="list search-results"></div>
+        </article>
+        <div id="searchStatus" class="status-strip" hidden></div>
+      </section>
+
+      <section class="view-panel export-panel">
+        <div class="panel-head">
+          <div>
+            <h2>导出确认</h2>
+            <p>选择本地预览或写回移动盘，导出会生成清单和 manifest。</p>
+          </div>
           <div class="button-group">
-            <button id="acceptAllRecommendations" type="button">全部采纳</button>
             <select id="exportMode" aria-label="导出目标">
               <option value="local_preview">本地预览</option>
               <option value="writeback">写回当前设备</option>
@@ -110,31 +166,24 @@
             <button id="export">执行真实导出</button>
           </div>
         </div>
-        <div id="recommendations" class="cards"></div>
-
-        <section class="panel export-panel">
-          <h2>Day 13 导出结果</h2>
+        <section class="export-result">
+          <h2>导出结果</h2>
           <div id="exportPlan" class="list"></div>
         </section>
       </section>
 
-      <section class="view-panel" data-view="diagnostics" hidden>
-        <section class="panel">
-          <div class="panel-head">
-            <h2>Day 16 移动盘 / SanDisk 设备</h2>
-            <div class="button-group">
-              <input id="manualRootPath" placeholder="/Volumes/SANDISK 或 D:\\MigrateSource" />
-              <button id="scanManualPath" type="button">输入路径扫描</button>
-              <button id="refreshDevices" type="button">刷新设备</button>
-            </div>
+      <details class="advanced-panel" data-view="diagnostics">
+        <summary>高级诊断</summary>
+        <div class="section-heading">
+          <div>
+            <h2>高级诊断</h2>
+            <p>查看性能、异常、扫描明细和演示数据。普通迁移流程通常不需要打开这里。</p>
           </div>
-          <div id="deviceStatus" class="status-strip" hidden></div>
-          <div id="deviceSummary" class="device-grid"></div>
-        </section>
+        </div>
 
         <section class="panel">
           <div class="panel-head">
-            <h2>Day 15 性能与异常</h2>
+            <h2>性能与异常</h2>
             <div class="button-group">
               <button id="prewarmCache" type="button">缓存预热</button>
               <button id="refreshPerformance" type="button">刷新性能</button>
@@ -145,7 +194,7 @@
 
         <section class="panel">
           <div class="panel-head">
-            <h2>Day 4 真实扫描结果</h2>
+            <h2>扫描明细</h2>
             <button id="refreshScan">刷新扫描</button>
           </div>
           <div id="scanSummary" class="scan-summary"></div>
@@ -154,12 +203,67 @@
 
         <section class="panel">
           <div class="panel-head">
-            <h2>Day 3 数据集预览</h2>
-            <button id="refreshDataset">刷新数据集</button>
+            <h2>演示数据</h2>
+            <button id="refreshDataset">刷新</button>
           </div>
           <div id="datasetSummary" class="dataset-grid"></div>
         </section>
-      </section>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>内容读取</h2>
+            <button id="extractText">读取文本</button>
+          </div>
+          <div id="textSummary" class="text-grid"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>重复清理详情</h2>
+            <button id="analyzeDuplicates">查重</button>
+          </div>
+          <div id="duplicateSummary" class="duplicate-grid"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>版本整理详情</h2>
+            <button id="analyzeVersions">识别版本</button>
+          </div>
+          <div id="versionSummary" class="version-grid"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>风险检测详情</h2>
+            <button id="analyzeRisks">检查风险</button>
+          </div>
+          <div id="riskSummary" class="risk-grid"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>检索索引详情</h2>
+          </div>
+          <div id="searchIndexSummary" class="search-index-grid"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>AI 复核详情</h2>
+            <button id="testAiProvider" type="button">测试模型连接</button>
+          </div>
+          <div id="aiProviderSummary" class="dataset-grid"></div>
+          <div id="aiReviewSummary" class="list"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>文件库状态</h2>
+            <button id="refreshStorage">刷新</button>
+          </div>
+          <div id="storageSummary" class="storage-grid"></div>
+        </section>
+      </details>
     </main>
     <script>
       window.__MIGRATEMATE_APP_READY = false;
@@ -193,7 +297,7 @@
       }, 1500);
     </script>
     <script
-      src="./app.js"
+      src="./app.js?v=20260624-deep-review-cost"
       onerror="window.__MIGRATEMATE_SET_BOOT_STATUS && window.__MIGRATEMATE_SET_BOOT_STATUS('app.js 加载失败，请确认 5173 Web 服务正在运行。', 'error')"
     ></script>
   </body>

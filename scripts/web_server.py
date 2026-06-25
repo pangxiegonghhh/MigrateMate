@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parents[1]
 WEB_ROOT = ROOT / "apps" / "web" / "src"
 APP_SCRIPT_TAG = """    <script
-      src="./app.js"
+      src="./app.js?v=20260624-deep-review-cost"
       onerror="window.__MIGRATEMATE_SET_BOOT_STATUS && window.__MIGRATEMATE_SET_BOOT_STATUS('app.js 加载失败，请确认 5173 Web 服务正在运行。', 'error')"
     ></script>"""
 
@@ -53,6 +53,12 @@ class NoCacheHandler(SimpleHTTPRequestHandler):
     inline_app_js = False
     api_host = "127.0.0.1"
     api_port = 8710
+
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
+        super().end_headers()
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
@@ -99,7 +105,7 @@ class NoCacheHandler(SimpleHTTPRequestHandler):
         if content_type:
             headers["Content-Type"] = content_type
 
-        connection = http.client.HTTPConnection(self.api_host, self.api_port, timeout=20 * 60)
+        connection = http.client.HTTPConnection(self.api_host, self.api_port, timeout=2 * 60 * 60)
         try:
             connection.request(method, api_path, body=body, headers=headers)
             response = connection.getresponse()
